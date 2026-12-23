@@ -1,0 +1,2140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>ASTRION 2.0 // Rocket Launch, Satellite Deployment & Solar System Mission Control</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet" />
+
+  <!-- Three.js r160 ES Module Import Map -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <style>
+    :root {
+      --glass-bg: rgba(7, 12, 24, 0.78);
+      --glass-border: rgba(56, 189, 248, 0.28);
+      --accent: #38bdf8;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #02050d;
+      color: #e2e8f0;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+
+    .mono { font-family: 'JetBrains Mono', monospace; }
+
+    #canvas-wrap {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      transition: filter 0.35s ease;
+    }
+    canvas#gl {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+    }
+
+    /* Multi-Spectral Sensor Filters */
+    #canvas-wrap.sensor-optical { filter: none; }
+    #canvas-wrap.sensor-ir { filter: contrast(1.45) saturate(2.5) hue-rotate(190deg) brightness(1.08); }
+    #canvas-wrap.sensor-uv { filter: contrast(1.55) saturate(2.0) hue-rotate(255deg) brightness(1.12); }
+    #canvas-wrap.sensor-radar { filter: grayscale(1) sepia(1) hue-rotate(85deg) saturate(3.4) contrast(1.3) brightness(0.92); }
+    #canvas-wrap.sensor-spectro { filter: contrast(1.12) saturate(1.2); }
+
+    /* Sensor Overlay */
+    #sensor-fx {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 4;
+      opacity: 0;
+      transition: opacity 0.3s ease;
+    }
+    #sensor-fx.radar-on {
+      opacity: 1;
+      background-image:
+        linear-gradient(rgba(16, 185, 129, 0.14) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(16, 185, 129, 0.14) 1px, transparent 1px);
+      background-size: 44px 44px;
+    }
+    #sensor-fx.scan-on::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: repeating-linear-gradient(0deg, rgba(0,0,0,0.16) 0px, rgba(0,0,0,0.16) 1px, transparent 1px, transparent 3px);
+    }
+
+    /* Flash Overlay (Ignition / Pyro / GRB) */
+    #flash-fx {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 45;
+      opacity: 0;
+      transition: opacity 0.18s ease;
+    }
+
+    /* Glassmorphic Panels */
+    .glass {
+      background: var(--glass-bg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    }
+
+    /* Projected 3D Labels */
+    #labels-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      overflow: hidden;
+    }
+    .lbl {
+      position: absolute;
+      transform: translate(-50%, -140%);
+      font-size: 10px;
+      font-family: 'JetBrains Mono', monospace;
+      padding: 2px 6px;
+      border-radius: 999px;
+      background: rgba(4, 9, 20, 0.76);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      color: #e2e8f0;
+      white-space: nowrap;
+      pointer-events: auto;
+      cursor: pointer;
+    }
+    .lbl.selected { border-color: #38bdf8; color: #38bdf8; box-shadow: 0 0 10px rgba(56,189,248,0.45); }
+    .lbl.interstellar { border-color: rgba(244,114,182,0.65); color: #f9a8d4; }
+    .lbl.cosmic { border-color: rgba(245,158,11,0.75); color: #fcd34d; }
+    .lbl.craft { border-color: rgba(52,211,153,0.75); color: #6ee7b7; }
+
+    /* Glowing Action Button */
+    @keyframes pulseGlow {
+      0%, 100% { box-shadow: 0 0 18px rgba(56,189,248,0.45), 0 0 36px rgba(56,189,248,0.2); }
+      50% { box-shadow: 0 0 28px rgba(56,189,248,0.85), 0 0 54px rgba(56,189,248,0.35); }
+    }
+    .action-glow { animation: pulseGlow 1.8s infinite; }
+
+    .btn-hud { transition: all 0.15s ease; }
+    .btn-hud:active { transform: scale(0.95); }
+    .btn-hud.active {
+      background: rgba(56, 189, 248, 0.24);
+      border-color: #38bdf8;
+      color: #e0f2fe;
+    }
+
+    /* Collapsible Side Drawer */
+    #side-drawer {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      transform: translateX(110%);
+    }
+    #side-drawer.open { transform: translateX(0); }
+
+    /* Custom Scrollbars */
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: rgba(56,189,248,0.35); border-radius: 4px; }
+
+    /* Range Inputs */
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: rgba(51, 65, 85, 0.8);
+      height: 4px;
+      border-radius: 999px;
+      outline: none;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #38bdf8;
+      box-shadow: 0 0 8px rgba(56,189,248,0.85);
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <!-- WebGL Viewport -->
+  <div id="canvas-wrap" class="sensor-optical">
+    <canvas id="gl"></canvas>
+  </div>
+
+  <!-- Sensor & Flash Overlays -->
+  <div id="sensor-fx"></div>
+  <div id="flash-fx"></div>
+  <div id="labels-layer"></div>
+
+  <!-- Payload Telescope Reticle -->
+  <div id="reticle" class="fixed top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 pointer-events-none z-10 hidden">
+    <div class="relative w-44 h-44 flex items-center justify-center">
+      <div class="absolute inset-0 border border-sky-400/50 rounded-full animate-pulse"></div>
+      <div class="absolute w-7 h-[1px] bg-sky-400 left-0"></div>
+      <div class="absolute w-7 h-[1px] bg-sky-400 right-0"></div>
+      <div class="absolute h-7 w-[1px] bg-sky-400 top-0"></div>
+      <div class="absolute h-7 w-[1px] bg-sky-400 bottom-0"></div>
+      <div class="w-2 h-2 border border-sky-300 rounded-full"></div>
+      <div id="reticle-info" class="absolute -bottom-12 left-1/2 -translate-x-1/2 whitespace-nowrap bg-slate-950/85 border border-sky-400/40 px-2.5 py-1 rounded text-[10px] mono text-sky-300">
+        LOCK: EARTH | ZOOM: 1.0x
+      </div>
+    </div>
+  </div>
+
+  <!-- XP & Event Toast Container -->
+  <div id="toast-wrap" class="fixed top-16 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 pointer-events-none w-[90%] max-w-sm"></div>
+
+  <!-- ===================================================================== -->
+  <!-- TOP HUD BAR (Always Compact & Mobile-First)                           -->
+  <!-- ===================================================================== -->
+  <header id="top-bar" class="fixed top-2 left-2 right-2 z-30 flex items-center justify-between gap-2 pointer-events-none">
+    <div class="glass pointer-events-auto rounded-xl px-2.5 py-1.5 flex items-center gap-2 min-w-0">
+      <span id="status-dot" class="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+      <div class="min-w-0">
+        <div class="text-xs sm:text-sm font-extrabold tracking-wider text-sky-100 leading-none truncate">
+          ASTRION <span class="text-sky-400">2.0</span>
+        </div>
+        <div id="hdr-phase" class="text-[10px] mono text-amber-300 truncate mt-0.5">PAD: READY FOR LAUNCH</div>
+      </div>
+    </div>
+
+    <div class="glass pointer-events-auto rounded-xl px-2.5 py-1.5 flex items-center gap-1.5 sm:gap-2">
+      <div class="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-400/35 text-[10px] sm:text-xs mono font-bold text-amber-300">
+        <span id="hdr-xp">0</span> XP
+      </div>
+      <button id="btn-mute" class="btn-hud p-1.5 rounded-lg border border-slate-700 hover:border-sky-400 text-xs" title="Mute / Unmute SFX">🔊</button>
+      <button id="btn-ambient" class="btn-hud active p-1.5 rounded-lg border border-slate-700 hover:border-sky-400 text-[10px] mono hidden sm:inline-block" title="Toggle Space Ambient Pad">AMB</button>
+      <button id="btn-hud-hide" class="btn-hud px-2 py-1 rounded-lg border border-slate-700 hover:border-sky-400 text-[10px] mono text-slate-200" title="Hide / Show HUD">HUD</button>
+      <button id="btn-drawer" class="btn-hud hidden px-2.5 py-1 rounded-lg bg-sky-500/20 border border-sky-400/50 text-[10px] mono font-bold text-sky-200">
+        MENU ☰
+      </button>
+    </div>
+  </header>
+
+  <!-- ===================================================================== -->
+  <!-- LAUNCH & DEPLOYMENT GAME HUD (Mode: 'launch')                         -->
+  <!-- ===================================================================== -->
+  <section id="launch-hud" class="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-2 pt-14 pb-4">
+    <!-- Top Mission Phase Progress & Telemetry Strip -->
+    <div class="w-full max-w-2xl mx-auto space-y-2 pointer-events-auto">
+      <!-- Phase Pills -->
+      <div class="glass rounded-xl p-1.5 grid grid-cols-5 gap-1 text-[9px] sm:text-[10px] mono text-center">
+        <div id="pill-0" class="py-1 rounded-lg bg-sky-500/25 border border-sky-400/60 text-sky-200 font-bold">1. PAD</div>
+        <div id="pill-1" class="py-1 rounded-lg bg-slate-900/60 border border-slate-800 text-slate-400">2. ASCENT</div>
+        <div id="pill-2" class="py-1 rounded-lg bg-slate-900/60 border border-slate-800 text-slate-400">3. STAGE 2</div>
+        <div id="pill-3" class="py-1 rounded-lg bg-slate-900/60 border border-slate-800 text-slate-400">4. FAIRING</div>
+        <div id="pill-4" class="py-1 rounded-lg bg-slate-900/60 border border-slate-800 text-slate-400">5. DEPLOY</div>
+      </div>
+
+      <!-- Live Flight Telemetry Cards -->
+      <div class="grid grid-cols-4 gap-1.5 text-center mono">
+        <div class="glass rounded-xl py-1.5 px-1">
+          <div class="text-[9px] text-slate-400">ALTITUDE</div>
+          <div id="l-alt" class="text-xs sm:text-sm font-bold text-sky-300">0.0 km</div>
+        </div>
+        <div class="glass rounded-xl py-1.5 px-1">
+          <div class="text-[9px] text-slate-400">VELOCITY</div>
+          <div id="l-vel" class="text-xs sm:text-sm font-bold text-emerald-300">0 m/s</div>
+        </div>
+        <div class="glass rounded-xl py-1.5 px-1">
+          <div class="text-[9px] text-slate-400">G-FORCE</div>
+          <div id="l-g" class="text-xs sm:text-sm font-bold text-amber-300">1.0 G</div>
+        </div>
+        <div class="glass rounded-xl py-1.5 px-1">
+          <div class="text-[9px] text-slate-400">DOWNRANGE</div>
+          <div id="l-dr" class="text-xs sm:text-sm font-bold text-purple-300">0.0 km</div>
+        </div>
+      </div>
+
+      <!-- Stage Fuel Bars -->
+      <div class="glass rounded-xl px-2.5 py-1.5 flex items-center gap-3 text-[10px] mono">
+        <div class="flex-1">
+          <div class="flex justify-between text-slate-400 mb-0.5"><span>STAGE 1 FUEL</span><span id="l-f1-txt">100%</span></div>
+          <div class="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="l-f1-bar" class="h-full bg-gradient-to-r from-orange-500 to-amber-300" style="width:100%"></div>
+          </div>
+        </div>
+        <div class="flex-1">
+          <div class="flex justify-between text-slate-400 mb-0.5"><span>STAGE 2 FUEL</span><span id="l-f2-txt">100%</span></div>
+          <div class="h-1.5 bg-slate-800 rounded-full overflow-hidden">
+            <div id="l-f2-bar" class="h-full bg-gradient-to-r from-sky-500 to-cyan-300" style="width:100%"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Big Countdown Center Display -->
+    <div id="countdown-banner" class="hidden self-center text-center pointer-events-none">
+      <div id="countdown-txt" class="text-6xl sm:text-7xl font-black mono text-sky-300 drop-shadow-[0_0_24px_rgba(56,189,248,0.85)]">T-5</div>
+      <div class="text-xs mono tracking-widest text-amber-300 mt-1">MAIN ENGINE START SEQUENCE</div>
+    </div>
+
+    <!-- Bottom Thumb-Friendly Action Controls -->
+    <div class="w-full max-w-md mx-auto space-y-2 pointer-events-auto">
+      <div class="flex items-center justify-between gap-2 text-[10px] mono">
+        <button id="btn-autopilot" class="btn-hud glass px-3 py-1.5 rounded-xl text-slate-300 hover:border-sky-400">
+          AUTO-PILOT: <span id="ap-state" class="text-slate-400 font-bold">OFF</span>
+        </button>
+        <button id="btn-skip-solar" class="btn-hud glass px-3 py-1.5 rounded-xl text-sky-300 hover:border-sky-400">
+          SKIP TO SOLAR SYSTEM →
+        </button>
+      </div>
+
+      <button id="btn-launch-action" class="btn-hud action-glow w-full py-3.5 sm:py-4 rounded-2xl bg-gradient-to-r from-sky-500 via-blue-600 to-indigo-600 text-white font-extrabold text-sm sm:text-base tracking-wider mono border border-sky-300/60">
+        🚀 INITIATE LAUNCH
+      </button>
+    </div>
+  </section>
+
+  <!-- ORBITAL DEPLOYMENT COMPLETE MODAL -->
+  <div id="deploy-modal" class="fixed inset-0 z-40 hidden items-center justify-center bg-slate-950/70 backdrop-blur-sm p-4">
+    <div class="glass max-w-sm w-full rounded-3xl p-5 text-center space-y-3 border-emerald-400/50">
+      <div class="w-12 h-12 mx-auto rounded-2xl bg-emerald-500/20 border border-emerald-400/60 flex items-center justify-center text-2xl">🛰️</div>
+      <div class="text-xs mono text-emerald-300 tracking-widest">MISSION ACCOMPLISHED</div>
+      <h2 class="text-lg font-extrabold text-white">ORBITAL DEPLOYMENT COMPLETE</h2>
+      <p class="text-xs text-slate-300 leading-relaxed">
+        ASTRION-2 solar arrays, high-gain parabolic dish, optical telescope, and magnetometer boom are fully deployed and nominal in Low Earth Orbit.
+      </p>
+      <div class="grid grid-cols-2 gap-2 text-xs mono bg-slate-900/80 rounded-xl p-2.5 border border-slate-800">
+        <div><div class="text-[10px] text-slate-400">ORBIT ALT</div><div class="text-sky-300 font-bold">420 km LEO</div></div>
+        <div><div class="text-[10px] text-slate-400">TOTAL SCORE</div><div id="modal-xp" class="text-amber-300 font-bold">2150 XP</div></div>
+      </div>
+      <button id="btn-enter-solar" class="btn-hud action-glow w-full py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-sky-500 text-white font-extrabold text-xs mono tracking-wider">
+        ENTER FULL SOLAR SYSTEM →
+      </button>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- SOLAR SYSTEM HUD (Mode: 'solar')                                      -->
+  <!-- ===================================================================== -->
+  <section id="solar-hud" class="hidden">
+    <!-- Compact Bottom Bar (Time Warp + Thruster Pad Toggle + New Launch) -->
+    <footer id="solar-bottom" class="fixed bottom-2 left-2 right-2 z-20 flex justify-center pointer-events-none">
+      <div class="glass pointer-events-auto rounded-2xl px-2.5 py-2 flex flex-wrap items-center justify-center gap-2 max-w-2xl w-full">
+        <button id="btn-sim-play" class="btn-hud active px-2.5 py-1 rounded-lg border border-sky-400 text-[11px] mono font-bold">PAUSE</button>
+        <div class="flex items-center gap-1.5 flex-1 min-w-[110px] max-w-[190px]">
+          <span class="text-[10px] mono text-slate-400">WARP</span>
+          <input id="slider-warp" type="range" min="0" max="100" value="40" class="w-full" />
+          <span id="warp-txt" class="text-[10px] mono text-amber-300 w-12 text-right">1d/s</span>
+        </div>
+        <button id="btn-toggle-pad" class="btn-hud px-2.5 py-1 rounded-lg border border-emerald-500/50 bg-emerald-500/15 text-emerald-300 text-[10px] mono font-bold">
+          THRUST PAD
+        </button>
+        <button id="btn-new-launch" class="btn-hud px-2.5 py-1 rounded-lg border border-amber-500/50 bg-amber-500/15 text-amber-300 text-[10px] mono font-bold">
+          🚀 LAUNCH
+        </button>
+      </div>
+    </footer>
+
+    <!-- Floating Mobile Touch Thruster Pad -->
+    <div id="thruster-pad" class="fixed bottom-20 left-2 z-20 glass rounded-2xl p-2 hidden w-44">
+      <div class="flex justify-between items-center text-[9px] mono text-slate-400 mb-1.5 px-1">
+        <span>RCS / ION THRUST</span>
+        <span id="pad-fuel" class="text-emerald-300">100%</span>
+      </div>
+      <div class="grid grid-cols-2 gap-1 text-[10px] mono">
+        <button data-thr="pro" class="thr-btn btn-hud py-2 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-200">▲ PRO (W)</button>
+        <button data-thr="ret" class="thr-btn btn-hud py-2 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-200">▼ RET (S)</button>
+        <button data-thr="rin" class="thr-btn btn-hud py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-sky-300">◀ IN (A)</button>
+        <button data-thr="rout" class="thr-btn btn-hud py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-sky-300">▶ OUT (D)</button>
+        <button data-thr="nrm" class="thr-btn btn-hud py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-purple-300">⬆ NRM (Q)</button>
+        <button data-thr="anrm" class="thr-btn btn-hud py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-purple-300">⬇ ANM (E)</button>
+      </div>
+    </div>
+
+    <!-- Collapsible Side Drawer (Planets / Flight / Sensors / Cosmic / Telemetry) -->
+    <aside id="side-drawer" class="fixed top-14 bottom-16 right-2 w-[88vw] max-w-xs z-30 glass rounded-2xl flex flex-col overflow-hidden">
+      <div class="grid grid-cols-5 border-b border-slate-800 text-[9px] mono font-bold">
+        <button data-dtab="targets" class="dtab py-2.5 text-sky-300 border-b-2 border-sky-400 bg-sky-500/10">SOLAR</button>
+        <button data-dtab="flight" class="dtab py-2.5 text-slate-400">FLIGHT</button>
+        <button data-dtab="sensors" class="dtab py-2.5 text-slate-400">SENS</button>
+        <button data-dtab="cosmic" class="dtab py-2.5 text-slate-400">COSMIC</button>
+        <button data-dtab="telem" class="dtab py-2.5 text-slate-400">TELEM</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
+        <!-- TAB: TARGETS -->
+        <div id="dtab-targets" class="space-y-3">
+          <div class="grid grid-cols-3 gap-1 text-[10px] mono">
+            <button id="tog-orbits" class="btn-hud active py-1 rounded border border-slate-700">ORBITS</button>
+            <button id="tog-labels" class="btn-hud active py-1 rounded border border-slate-700">LABELS</button>
+            <button id="tog-lpts" class="btn-hud active py-1 rounded border border-slate-700">L1–L5</button>
+          </div>
+          <div>
+            <div class="text-[10px] mono text-slate-400 mb-1.5">SOLAR SYSTEM BODIES</div>
+            <div id="planet-list" class="grid grid-cols-2 gap-1.5"></div>
+          </div>
+          <div>
+            <div class="text-[10px] mono text-pink-300 mb-1.5">INTERSTELLAR & PROBES</div>
+            <div id="probe-list" class="grid grid-cols-1 gap-1.5"></div>
+          </div>
+        </div>
+
+        <!-- TAB: FLIGHT & HOHMANN -->
+        <div id="dtab-flight" class="hidden space-y-3">
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 space-y-2">
+            <div class="flex justify-between text-[10px] mono">
+              <span class="text-slate-400">SAT MODE</span>
+              <span id="sat-mode-lbl" class="text-emerald-300 font-bold">ORBIT: EARTH</span>
+            </div>
+            <div class="grid grid-cols-2 gap-1.5 text-[10px] mono">
+              <button id="btn-orbit-tgt" class="btn-hud py-1.5 rounded-lg bg-sky-500/20 border border-sky-500/50 text-sky-200">ORBIT TARGET</button>
+              <button id="btn-free-fly" class="btn-hud py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-slate-200">FREE FLIGHT</button>
+            </div>
+          </div>
+
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 space-y-2">
+            <div class="text-[10px] mono text-sky-400 font-bold">HOHMANN TRANSFER COMPUTER</div>
+            <select id="hohmann-sel" class="w-full bg-slate-950 border border-slate-700 rounded-lg px-2 py-1.5 text-[11px] mono text-slate-100 outline-none"></select>
+            <div class="p-2 rounded-lg bg-slate-950/80 border border-slate-800 text-[10px] mono text-slate-300 space-y-0.5">
+              <div>Est. Δv1 / Δv2: <span id="h-dv" class="text-amber-300">-- / -- m/s</span></div>
+              <div>Transfer Time: <span id="h-tof" class="text-sky-300">-- days</span></div>
+            </div>
+            <button id="btn-hohmann" class="btn-hud w-full py-2 rounded-lg bg-gradient-to-r from-sky-600 to-indigo-600 text-white font-bold text-[11px] mono">
+              EXECUTE HOHMANN BURN
+            </button>
+          </div>
+
+          <button id="btn-refuel" class="btn-hud w-full py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] mono">
+            REFUEL SATELLITE PROPELLANT
+          </button>
+        </div>
+
+        <!-- TAB: CAMERA & SENSORS -->
+        <div id="dtab-sensors" class="hidden space-y-3">
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 space-y-2">
+            <div class="text-[10px] mono text-slate-400">CAMERA VIEW</div>
+            <div class="grid grid-cols-2 gap-1.5 text-[10px] mono">
+              <button data-cam="free" class="cam-btn btn-hud active py-1.5 rounded-lg border border-slate-700">FREE ORBIT</button>
+              <button data-cam="chase" class="cam-btn btn-hud py-1.5 rounded-lg border border-slate-700">SAT CHASE</button>
+              <button data-cam="payload" class="cam-btn btn-hud py-1.5 rounded-lg border border-slate-700">PAYLOAD CAM</button>
+              <button data-cam="top" class="cam-btn btn-hud py-1.5 rounded-lg border border-slate-700">TACTICAL MAP</button>
+            </div>
+            <div class="pt-1">
+              <div class="flex justify-between text-[10px] mono text-slate-400 mb-1">
+                <span>TELESCOPE ZOOM</span><span id="zoom-txt" class="text-sky-300">1.0x</span>
+              </div>
+              <input id="slider-zoom" type="range" min="1" max="50" step="0.5" value="1" class="w-full" />
+            </div>
+          </div>
+
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 space-y-1.5 text-[10px] mono">
+            <div class="text-slate-400">MULTI-SPECTRAL SENSORS</div>
+            <button data-sen="optical" class="sen-btn btn-hud active w-full py-1.5 px-2 rounded-lg border border-slate-700 flex justify-between"><span>OPTICAL RGB</span><span class="text-sky-400">VIS</span></button>
+            <button data-sen="ir" class="sen-btn btn-hud w-full py-1.5 px-2 rounded-lg border border-slate-700 flex justify-between"><span>THERMAL INFRARED</span><span class="text-orange-400">LWIR</span></button>
+            <button data-sen="uv" class="sen-btn btn-hud w-full py-1.5 px-2 rounded-lg border border-slate-700 flex justify-between"><span>UV / X-RAY</span><span class="text-purple-400">RAD</span></button>
+            <button data-sen="radar" class="sen-btn btn-hud w-full py-1.5 px-2 rounded-lg border border-slate-700 flex justify-between"><span>RADAR / LIDAR</span><span class="text-emerald-400">SWEEP</span></button>
+            <button data-sen="spectro" class="sen-btn btn-hud w-full py-1.5 px-2 rounded-lg border border-slate-700 flex justify-between"><span>SPECTROMETER</span><span class="text-pink-400">CHEM</span></button>
+          </div>
+
+          <!-- Spectrometer Canvas -->
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-2 space-y-1">
+            <div class="flex justify-between text-[10px] mono"><span class="text-pink-400 font-bold">SPECTROMETER</span><span id="spec-tgt">EARTH</span></div>
+            <canvas id="spec-canvas" width="240" height="90" class="w-full h-24 rounded bg-slate-950 border border-slate-800"></canvas>
+          </div>
+        </div>
+
+        <!-- TAB: COSMIC EVENT SPAWNER -->
+        <div id="dtab-cosmic" class="hidden space-y-2 text-[11px] mono">
+          <div class="flex justify-between items-center">
+            <span class="text-[10px] text-amber-300">SPAWN COSMIC EVENTS</span>
+            <button id="btn-clear-events" class="btn-hud px-2 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-rose-300 text-[10px]">CLEAR</button>
+          </div>
+          <button data-ev="blackhole" class="ev-btn btn-hud w-full p-2 rounded-xl bg-slate-900/80 border border-purple-500/40 text-left flex justify-between items-center">
+            <div><div class="text-purple-300 font-bold">ROGUE BLACK HOLE</div><div class="text-[9px] text-slate-400">Accretion disk + gravity pull</div></div><span>⚫</span>
+          </button>
+          <button data-ev="pulsar" class="ev-btn btn-hud w-full p-2 rounded-xl bg-slate-900/80 border border-cyan-500/40 text-left flex justify-between items-center">
+            <div><div class="text-cyan-300 font-bold">WANDERING PULSAR</div><div class="text-[9px] text-slate-400">Spinning relativistic jets</div></div><span>✦</span>
+          </button>
+          <button data-ev="rogueplanet" class="ev-btn btn-hud w-full p-2 rounded-xl bg-slate-900/80 border border-indigo-500/40 text-left flex justify-between items-center">
+            <div><div class="text-indigo-300 font-bold">ROGUE EXOPLANET</div><div class="text-[9px] text-slate-400">Hyperbolic ice-giant flyby</div></div><span>🪐</span>
+          </button>
+          <button data-ev="cme" class="ev-btn btn-hud w-full p-2 rounded-xl bg-slate-900/80 border border-orange-500/40 text-left flex justify-between items-center">
+            <div><div class="text-orange-300 font-bold">X45 SOLAR FLARE / CME</div><div class="text-[9px] text-slate-400">Expanding plasma shockwave</div></div><span>☀️</span>
+          </button>
+          <button data-ev="swarm" class="ev-btn btn-hud w-full p-2 rounded-xl bg-slate-900/80 border border-amber-500/40 text-left flex justify-between items-center">
+            <div><div class="text-amber-300 font-bold">METEOR SWARM</div><div class="text-[9px] text-slate-400">High-velocity glowing cluster</div></div><span>☄️</span>
+          </button>
+          <button data-ev="grb" class="ev-btn btn-hud w-full p-2 rounded-xl bg-slate-900/80 border border-fuchsia-500/40 text-left flex justify-between items-center">
+            <div><div class="text-fuchsia-300 font-bold">GAMMA-RAY BURST</div><div class="text-[9px] text-slate-400">Cosmological flash + rad spike</div></div><span>⚡</span>
+          </button>
+        </div>
+
+        <!-- TAB: ASTRODYNAMICS TELEMETRY & OSCILLOSCOPE -->
+        <div id="dtab-telem" class="hidden space-y-2.5 mono text-[10px]">
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-2.5 grid grid-cols-2 gap-y-1">
+            <div class="text-slate-400">Helio Dist:</div><div id="t-au" class="text-right text-sky-300">1.000 AU</div>
+            <div class="text-slate-400">Velocity (v):</div><div id="t-vel" class="text-right text-emerald-300">29.78 km/s</div>
+            <div class="text-slate-400">Escape Vel:</div><div id="t-vesc" class="text-right text-amber-300">42.12 km/s</div>
+            <div class="text-slate-400">Eccentricity:</div><div id="t-ecc" class="text-right text-slate-200">0.017</div>
+            <div class="text-slate-400">Avail Δv:</div><div id="t-dv" class="text-right text-amber-300">4094 m/s</div>
+            <div class="text-slate-400">Time Dilation:</div><div id="t-gam" class="text-right text-purple-300">1.000000005</div>
+            <div class="text-slate-400">Earth Light-T:</div><div id="t-lt" class="text-right text-sky-300">0.02 s</div>
+            <div class="text-slate-400">Solar Power:</div><div id="t-pwr" class="text-right text-emerald-300">4.85 kW</div>
+          </div>
+
+          <div class="bg-slate-900/70 border border-slate-800 rounded-xl p-2 space-y-1">
+            <div class="flex justify-between"><span class="text-emerald-400 font-bold">3-CH OSCILLOSCOPE</span><span class="text-slate-400">MAG/RAD/VEL</span></div>
+            <canvas id="osc-canvas" width="240" height="95" class="w-full h-24 rounded bg-slate-950 border border-slate-800"></canvas>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- MAIN ES MODULE APPLICATION                                            -->
+  <!-- ===================================================================== -->
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    // =========================================================================
+    // 1. 100% PROCEDURAL WEB AUDIO API SOUND ENGINE
+    // =========================================================================
+    class AudioEngine {
+      constructor() {
+        this.ctx = null;
+        this.master = null;
+        this.muted = false;
+        this.ambientOn = true;
+        this.ready = false;
+        this.rocketGain = null;
+        this.rocketFilter = null;
+        this.rocketSub = null;
+        this.ionGain = null;
+        this.ambientGain = null;
+        this.radarT = 0;
+        this.pulsarT = 0;
+      }
+
+      unlock() {
+        if (this.ready) {
+          if (this.ctx.state === 'suspended') this.ctx.resume();
+          return;
+        }
+        try {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AC();
+          this.master = this.ctx.createGain();
+          this.master.gain.value = this.muted ? 0 : 0.65;
+          this.master.connect(this.ctx.destination);
+
+          // Noise buffer for rocket roar & gas hiss
+          const len = this.ctx.sampleRate * 2;
+          const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+          const ch = buf.getChannelData(0);
+          for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+          this.noiseBuf = buf;
+
+          // Continuous Rocket Engine Roar (filtered noise + sub-bass)
+          const rNoise = this.ctx.createBufferSource();
+          rNoise.buffer = buf;
+          rNoise.loop = true;
+          this.rocketFilter = this.ctx.createBiquadFilter();
+          this.rocketFilter.type = 'lowpass';
+          this.rocketFilter.frequency.value = 340;
+          this.rocketGain = this.ctx.createGain();
+          this.rocketGain.gain.value = 0;
+          rNoise.connect(this.rocketFilter);
+          this.rocketFilter.connect(this.rocketGain);
+          this.rocketGain.connect(this.master);
+          rNoise.start();
+
+          this.rocketSub = this.ctx.createOscillator();
+          this.rocketSub.type = 'sawtooth';
+          this.rocketSub.frequency.value = 46;
+          const subG = this.ctx.createGain();
+          subG.gain.value = 0.25;
+          this.rocketSub.connect(subG);
+          subG.connect(this.rocketGain);
+          this.rocketSub.start();
+
+          // Ion Thruster Harmonic Hum
+          const ionOsc = this.ctx.createOscillator();
+          ionOsc.type = 'triangle';
+          ionOsc.frequency.value = 148;
+          this.ionGain = this.ctx.createGain();
+          this.ionGain.gain.value = 0;
+          ionOsc.connect(this.ionGain);
+          this.ionGain.connect(this.master);
+          ionOsc.start();
+
+          // Subtle Space Ambient Synth Pad
+          this.ambientGain = this.ctx.createGain();
+          this.ambientGain.gain.value = this.ambientOn ? 0.08 : 0;
+          const ambF = this.ctx.createBiquadFilter();
+          ambF.type = 'lowpass';
+          ambF.frequency.value = 210;
+          ambF.connect(this.ambientGain);
+          this.ambientGain.connect(this.master);
+          [55, 82.41, 110].forEach(f => {
+            const o = this.ctx.createOscillator();
+            o.type = 'sine';
+            o.frequency.value = f;
+            o.connect(ambF);
+            o.start();
+          });
+
+          this.ready = true;
+        } catch (e) {
+          console.warn('Audio init skipped:', e);
+        }
+      }
+
+      setMute(m) {
+        this.muted = m;
+        if (this.master) this.master.gain.setTargetAtTime(m ? 0 : 0.65, this.ctx.currentTime, 0.04);
+      }
+
+      setAmbient(on) {
+        this.ambientOn = on;
+        if (this.ambientGain) this.ambientGain.gain.setTargetAtTime(on ? 0.08 : 0, this.ctx.currentTime, 0.2);
+      }
+
+      tone(f0, f1, dur, type = 'sine', vol = 0.14) {
+        if (!this.ready || this.muted) return;
+        const t = this.ctx.currentTime;
+        const o = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        o.type = type;
+        o.frequency.setValueAtTime(f0, t);
+        o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+        g.gain.setValueAtTime(vol, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        o.connect(g);
+        g.connect(this.master);
+        o.start(t);
+        o.stop(t + dur + 0.02);
+      }
+
+      noiseBurst(dur, freq = 900, vol = 0.2) {
+        if (!this.ready || this.muted || !this.noiseBuf) return;
+        const t = this.ctx.currentTime;
+        const s = this.ctx.createBufferSource();
+        s.buffer = this.noiseBuf;
+        const f = this.ctx.createBiquadFilter();
+        f.type = 'bandpass';
+        f.frequency.value = freq;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(vol, t);
+        g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+        s.connect(f); f.connect(g); g.connect(this.master);
+        s.start(t); s.stop(t + dur + 0.02);
+      }
+
+      click() { this.tone(720, 440, 0.04, 'triangle', 0.08); }
+      countdownBeep(final = false) { this.tone(final ? 1180 : 880, final ? 1180 : 880, final ? 0.35 : 0.11, 'sine', 0.15); }
+      stageSep() {
+        this.tone(130, 38, 0.28, 'sawtooth', 0.24);
+        this.noiseBurst(0.45, 1600, 0.18);
+      }
+      fairingPop() {
+        this.tone(240, 90, 0.18, 'triangle', 0.2);
+        this.noiseBurst(0.32, 2200, 0.14);
+      }
+      servoWhir() { this.tone(280, 520, 0.55, 'sawtooth', 0.07); }
+      victoryChord() {
+        [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {
+          setTimeout(() => this.tone(f, f * 1.005, 0.55, 'triangle', 0.12), i * 90);
+        });
+      }
+      targetLock() {
+        this.tone(760, 980, 0.06, 'sine', 0.09);
+        setTimeout(() => this.tone(980, 1320, 0.08, 'sine', 0.09), 65);
+      }
+      cosmicSFX(type) {
+        if (type === 'blackhole') this.tone(64, 28, 1.3, 'sawtooth', 0.22);
+        else if (type === 'pulsar') this.tone(1300, 650, 0.12, 'square', 0.1);
+        else if (type === 'cme') this.noiseBurst(0.85, 500, 0.22);
+        else if (type === 'grb') this.tone(2400, 260, 0.8, 'sawtooth', 0.18);
+        else if (type === 'swarm') [0,1,2].forEach(i => setTimeout(() => this.tone(850 + i * 160, 300, 0.12, 'sine', 0.08), i * 85));
+        else this.tone(150, 100, 0.7, 'triangle', 0.12);
+      }
+
+      updateContinuous(dt, rocketThrottle, altKm, ionThrust, isRadar, hasPulsar) {
+        if (!this.ready || this.muted) return;
+        const t = this.ctx.currentTime;
+        // Rocket roar softens and deepens as altitude rises into vacuum
+        const atmo = Math.max(0.12, 1 - altKm / 95);
+        this.rocketGain.gain.setTargetAtTime(rocketThrottle * 0.38 * (0.35 + 0.65 * atmo), t, 0.08);
+        this.rocketFilter.frequency.setTargetAtTime(140 + 480 * atmo * rocketThrottle, t, 0.1);
+        this.ionGain.gain.setTargetAtTime(ionThrust ? 0.14 : 0, t, 0.06);
+
+        if (isRadar) {
+          this.radarT += dt;
+          if (this.radarT >= 1.6) { this.radarT = 0; this.tone(1320, 1180, 0.15, 'sine', 0.08); }
+        }
+        if (hasPulsar) {
+          this.pulsarT += dt;
+          if (this.pulsarT >= 0.3) { this.pulsarT = 0; this.tone(920, 460, 0.03, 'square', 0.05); }
+        }
+      }
+    }
+
+    const sfx = new AudioEngine();
+    window.addEventListener('pointerdown', () => sfx.unlock(), { once: true });
+
+    // =========================================================================
+    // 2. SHARED STATE, TOASTS & RENDERER
+    // =========================================================================
+    let appMode = 'launch'; // 'launch' | 'solar'
+    let totalXP = 0;
+    let hudVisible = true;
+
+    const canvas = document.getElementById('gl');
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.12;
+
+    const camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.05, 12000);
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.07;
+
+    function addXP(amount, msg) {
+      totalXP += amount;
+      document.getElementById('hdr-xp').textContent = totalXP;
+      toast(`${msg} (+${amount} XP)`, 'amber');
+    }
+
+    function toast(msg, tone = 'sky') {
+      const wrap = document.getElementById('toast-wrap');
+      const el = document.createElement('div');
+      const cls = {
+        sky: 'border-sky-400/60 text-sky-200',
+        amber: 'border-amber-400/70 text-amber-200',
+        emerald: 'border-emerald-400/70 text-emerald-200',
+        rose: 'border-rose-400/70 text-rose-200'
+      }[tone] || 'border-sky-400/60 text-sky-200';
+      el.className = `glass px-3.5 py-1.5 rounded-xl border text-[11px] mono font-bold shadow-xl text-center ${cls}`;
+      el.textContent = msg;
+      wrap.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transition = 'opacity 0.35s';
+        setTimeout(() => el.remove(), 360);
+      }, 2800);
+    }
+
+    function triggerFlash(color = 'rgba(255,220,160,0.8)', ms = 220) {
+      const f = document.getElementById('flash-fx');
+      f.style.background = color;
+      f.style.opacity = '0.9';
+      setTimeout(() => { f.style.opacity = '0'; }, ms);
+    }
+
+    // =========================================================================
+    // 3. PROCEDURAL TEXTURES & SHARED SATELLITE BUILDER
+    // =========================================================================
+    function createGlowSprite(hex, size) {
+      const c = document.createElement('canvas');
+      c.width = 128; c.height = 128;
+      const ctx = c.getContext('2d');
+      const g = ctx.createRadialGradient(64, 64, 4, 64, 64, 64);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.28, hex);
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, 128, 128);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: new THREE.CanvasTexture(c), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false
+      }));
+      sp.scale.set(size, size, 1);
+      return sp;
+    }
+
+    // Builds the detailed ASTRION-2 satellite with articulated folding/unfolding wings, dish, telescope & beacon
+    function buildAstrionSatellite(scale = 1) {
+      const root = new THREE.Group();
+      root.scale.setScalar(scale);
+
+      // Gold-foil octagonal bus
+      const bus = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.42, 0.46, 0.95, 8),
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.85, roughness: 0.28 })
+      );
+      root.add(bus);
+
+      // Metallic top/bottom caps
+      const capMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.75, roughness: 0.3 });
+      const topCap = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.42, 0.12, 8), capMat);
+      topCap.position.y = 0.52;
+      root.add(topCap);
+
+      // Twin Articulated Solar Wings
+      const panelMat = new THREE.MeshStandardMaterial({
+        color: 0x1d4ed8, emissive: 0x0c2461, emissiveIntensity: 0.45, metalness: 0.5, roughness: 0.2
+      });
+      const wingL = new THREE.Group();
+      wingL.position.set(-0.46, 0, 0);
+      const pL = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.04, 0.62), panelMat);
+      pL.position.x = -0.98;
+      wingL.add(pL);
+      root.add(wingL);
+
+      const wingR = new THREE.Group();
+      wingR.position.set(0.46, 0, 0);
+      const pR = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.04, 0.62), panelMat);
+      pR.position.x = 0.98;
+      wingR.add(pR);
+      root.add(wingR);
+
+      // Articulated High-Gain Parabolic Dish
+      const dishPivot = new THREE.Group();
+      dishPivot.position.set(0, 0.6, 0);
+      const dish = new THREE.Mesh(
+        new THREE.SphereGeometry(0.36, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.42),
+        new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.45, roughness: 0.35, side: THREE.DoubleSide })
+      );
+      dish.rotation.x = Math.PI;
+      dishPivot.add(dish);
+      root.add(dishPivot);
+
+      // Optical Telescope & Magnetometer Boom
+      const boom = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.04, 0.05, 0.85, 8),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.7, roughness: 0.25 })
+      );
+      boom.position.set(0, -0.5, 0);
+      root.add(boom);
+
+      // Status Beacon LED
+      const ledMat = new THREE.MeshBasicMaterial({ color: 0x10b981 });
+      const led = new THREE.Mesh(new THREE.SphereGeometry(0.07, 8, 8), ledMat);
+      led.position.set(0, 0.58, 0.38);
+      root.add(led);
+
+      // Ion Plume
+      const plume = new THREE.Mesh(
+        new THREE.ConeGeometry(0.2, 1.3, 10),
+        new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending })
+      );
+      plume.position.set(0, -1.1, 0);
+      plume.rotation.x = Math.PI;
+      plume.visible = false;
+      root.add(plume);
+
+      return { root, wingL, wingR, dishPivot, boom, led, ledMat, plume };
+    }
+
+    // =========================================================================
+    // 4. SCENE A: CINEMATIC ROCKET LAUNCH & SATELLITE DEPLOYMENT
+    // =========================================================================
+    const launchScene = new THREE.Scene();
+    launchScene.background = new THREE.Color(0x38bdf8);
+
+    const lAmb = new THREE.AmbientLight(0xffffff, 0.75);
+    launchScene.add(lAmb);
+    const lSun = new THREE.DirectionalLight(0xfff7e6, 2.2);
+    lSun.position.set(45, 70, 35);
+    launchScene.add(lSun);
+
+    // Launchpad Environment Group
+    const padGroup = new THREE.Group();
+    launchScene.add(padGroup);
+
+    // Ocean & Coastal Ground
+    const ocean = new THREE.Mesh(
+      new THREE.CircleGeometry(600, 48),
+      new THREE.MeshStandardMaterial({ color: 0x0369a1, roughness: 0.35, metalness: 0.25 })
+    );
+    ocean.rotation.x = -Math.PI / 2;
+    ocean.position.y = -0.2;
+    padGroup.add(ocean);
+
+    const coast = new THREE.Mesh(
+      new THREE.CylinderGeometry(38, 44, 1.2, 24),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.9 })
+    );
+    coast.position.y = -0.6;
+    padGroup.add(coast);
+
+    // Concrete Launch Pad + Flame Trench
+    const padDeck = new THREE.Mesh(
+      new THREE.BoxGeometry(16, 1.4, 16),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.85 })
+    );
+    padDeck.position.y = 0.6;
+    padGroup.add(padDeck);
+
+    const trench = new THREE.Mesh(
+      new THREE.BoxGeometry(5, 1.5, 16.4),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.95 })
+    );
+    trench.position.y = 0.62;
+    padGroup.add(trench);
+
+    // Umbilical Launch Tower + Retractable Arms
+    const tower = new THREE.Mesh(
+      new THREE.BoxGeometry(2.6, 22, 2.6),
+      new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.6, roughness: 0.45, wireframe: false })
+    );
+    tower.position.set(-6.2, 11.5, 0);
+    padGroup.add(tower);
+
+    const umbArms = [];
+    [7, 13, 17.5].forEach(yPos => {
+      const pivot = new THREE.Group();
+      pivot.position.set(-4.9, yPos, 0);
+      const arm = new THREE.Mesh(
+        new THREE.BoxGeometry(4.2, 0.32, 0.45),
+        new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.5, roughness: 0.4 })
+      );
+      arm.position.x = 2.1;
+      pivot.add(arm);
+      padGroup.add(pivot);
+      umbArms.push(pivot);
+    });
+
+    // High-altitude Stars visible as sky darkens
+    const lStarsGeo = new THREE.BufferGeometry();
+    const lStarsPos = new Float32Array(1200 * 3);
+    for (let i = 0; i < 1200; i++) {
+      const r = 350 + Math.random() * 400;
+      const th = Math.random() * Math.PI * 2;
+      const ph = Math.acos(2 * Math.random() - 1);
+      lStarsPos[i * 3] = r * Math.sin(ph) * Math.cos(th);
+      lStarsPos[i * 3 + 1] = Math.abs(r * Math.cos(ph)) + 20;
+      lStarsPos[i * 3 + 2] = r * Math.sin(ph) * Math.sin(th);
+    }
+    lStarsGeo.setAttribute('position', new THREE.BufferAttribute(lStarsPos, 3));
+    const lStarsMat = new THREE.PointsMaterial({ color: 0xffffff, size: 2, transparent: true, opacity: 0, sizeAttenuation: false });
+    const lStars = new THREE.Points(lStarsGeo, lStarsMat);
+    launchScene.add(lStars);
+
+    // Multi-Stage Heavy-Lift Rocket Assembly
+    const rocketRoot = new THREE.Group();
+    launchScene.add(rocketRoot);
+
+    // Stage 1 Booster
+    const stage1 = new THREE.Group();
+    rocketRoot.add(stage1);
+    const s1Body = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15, 1.15, 12, 24),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.25, roughness: 0.35 })
+    );
+    s1Body.position.y = 7.4;
+    stage1.add(s1Body);
+
+    // Interstage ring
+    const interstage = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.17, 1.17, 1.4, 24),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.5, roughness: 0.4 })
+    );
+    interstage.position.y = 13.7;
+    stage1.add(interstage);
+
+    // 4 Grid Fins
+    for (let i = 0; i < 4; i++) {
+      const a = (i * Math.PI) / 2;
+      const fin = new THREE.Mesh(
+        new THREE.BoxGeometry(0.75, 0.9, 0.12),
+        new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.35 })
+      );
+      fin.position.set(Math.cos(a) * 1.35, 12.6, Math.sin(a) * 1.35);
+      fin.rotation.y = -a;
+      stage1.add(fin);
+    }
+
+    // 9 Glowing Engine Bells
+    const bellMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: 0x7c2d12, emissiveIntensity: 0.4, metalness: 0.8 });
+    for (let i = 0; i < 9; i++) {
+      const bell = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.7, 10, 1, true), bellMat);
+      if (i === 0) bell.position.set(0, 1.1, 0);
+      else {
+        const a = ((i - 1) / 8) * Math.PI * 2;
+        bell.position.set(Math.cos(a) * 0.78, 1.1, Math.sin(a) * 0.78);
+      }
+      stage1.add(bell);
+    }
+
+    // Stage 1 Flame Cone
+    const s1Flame = new THREE.Mesh(
+      new THREE.ConeGeometry(1.3, 9.5, 16),
+      new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending })
+    );
+    s1Flame.position.y = -3.6;
+    s1Flame.rotation.x = Math.PI;
+    s1Flame.visible = false;
+    stage1.add(s1Flame);
+
+    // Stage 2 Vacuum Stage
+    const stage2 = new THREE.Group();
+    rocketRoot.add(stage2);
+    const s2Body = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.12, 1.12, 4.4, 24),
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.3, roughness: 0.35 })
+    );
+    s2Body.position.y = 16.6;
+    stage2.add(s2Body);
+
+    const s2Nozzle = new THREE.Mesh(
+      new THREE.ConeGeometry(0.65, 1.35, 16, 1, true),
+      new THREE.MeshStandardMaterial({ color: 0x334155, emissive: 0x0ea5e9, emissiveIntensity: 0.3, metalness: 0.8 })
+    );
+    s2Nozzle.position.y = 13.8;
+    stage2.add(s2Nozzle);
+
+    const s2Flame = new THREE.Mesh(
+      new THREE.ConeGeometry(1.15, 7.5, 16),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending })
+    );
+    s2Flame.position.y = 9.5;
+    s2Flame.rotation.x = Math.PI;
+    s2Flame.visible = false;
+    stage2.add(s2Flame);
+
+    // Split Payload Fairings (Left & Right Halves)
+    const fairMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, metalness: 0.2, roughness: 0.3, side: THREE.DoubleSide });
+    const fairL = new THREE.Group();
+    fairL.position.set(0, 18.8, 0);
+    const fairLMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 1.22, 4.4, 16, 1, false, 0, Math.PI), fairMat);
+    fairLMesh.position.y = 2.2;
+    fairL.add(fairLMesh);
+    stage2.add(fairL);
+
+    const fairR = new THREE.Group();
+    fairR.position.set(0, 18.8, 0);
+    const fairRMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 1.22, 4.4, 16, 1, false, Math.PI, Math.PI), fairMat);
+    fairRMesh.position.y = 2.2;
+    fairR.add(fairRMesh);
+    stage2.add(fairR);
+
+    // Max-Q Vapor Shock Cone
+    const maxQCone = new THREE.Mesh(
+      new THREE.ConeGeometry(2.6, 5.2, 24, 1, true),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
+    );
+    maxQCone.position.y = 20.5;
+    stage2.add(maxQCone);
+
+    // Folded ASTRION Satellite inside Fairing
+    const launchSat = buildAstrionSatellite(1.25);
+    launchSat.root.position.set(0, 20.1, 0);
+    stage2.add(launchSat.root);
+
+    // Exhaust & Water Deluge Smoke Particle System
+    const pCount = 160;
+    const pPos = new Float32Array(pCount * 3);
+    const pVel = [];
+    for (let i = 0; i < pCount; i++) {
+      pPos[i * 3] = 0; pPos[i * 3 + 1] = -999; pPos[i * 3 + 2] = 0;
+      pVel.push(new THREE.Vector3());
+    }
+    const pGeo = new THREE.BufferGeometry();
+    pGeo.setAttribute('position', new THREE.BufferAttribute(pPos, 3));
+    const pMat = new THREE.PointsMaterial({ color: 0xfde68a, size: 2.2, transparent: true, opacity: 0.72, blending: THREE.AdditiveBlending });
+    const exhaustParticles = new THREE.Points(pGeo, pMat);
+    launchScene.add(exhaustParticles);
+
+    // Launch State Machine
+    const L = {
+      phase: 'pad', // 'pad' | 'countdown' | 'ascent' | 'stage2' | 'fairing_done' | 'deploying' | 'complete'
+      t: 0,
+      countdown: 5.0,
+      lastBeep: 6,
+      altKm: 0,
+      velMs: 0,
+      gForce: 1.0,
+      downrangeKm: 0,
+      fuel1: 100,
+      fuel2: 100,
+      maxQAwarded: false,
+      autoPilot: false,
+      s1Detached: false,
+      s1Pos: new THREE.Vector3(),
+      s1Vel: new THREE.Vector3(),
+      fairDetached: false,
+      fairLVel: new THREE.Vector3(),
+      fairRVel: new THREE.Vector3(),
+      deployT: 0,
+      shake: 0
+    };
+
+    function resetLaunch() {
+      L.phase = 'pad';
+      L.t = 0; L.countdown = 5.0; L.lastBeep = 6;
+      L.altKm = 0; L.velMs = 0; L.gForce = 1.0; L.downrangeKm = 0;
+      L.fuel1 = 100; L.fuel2 = 100;
+      L.maxQAwarded = false;
+      L.s1Detached = false; L.fairDetached = false;
+      L.deployT = 0; L.shake = 0;
+
+      rocketRoot.position.set(0, 0, 0);
+      rocketRoot.rotation.set(0, 0, 0);
+      padGroup.position.set(0, 0, 0);
+      padGroup.visible = true;
+
+      stage1.position.set(0, 0, 0);
+      stage1.rotation.set(0, 0, 0);
+      stage1.visible = true;
+      s1Flame.visible = false;
+
+      stage2.position.set(0, 0, 0);
+      stage2.rotation.set(0, 0, 0);
+      s2Flame.visible = false;
+
+      fairL.position.set(0, 18.8, 0); fairL.rotation.set(0, 0, 0); fairL.visible = true;
+      fairR.position.set(0, 18.8, 0); fairR.rotation.set(0, 0, 0); fairR.visible = true;
+      maxQCone.material.opacity = 0;
+
+      // Fold satellite wings & dish
+      launchSat.root.position.set(0, 20.1, 0);
+      launchSat.wingL.rotation.z = Math.PI / 2 - 0.1;
+      launchSat.wingR.rotation.z = -Math.PI / 2 + 0.1;
+      launchSat.dishPivot.rotation.x = 1.1;
+      launchSat.boom.scale.y = 0.2;
+
+      umbArms.forEach(a => a.rotation.y = 0);
+      launchScene.background.setHex(0x38bdf8);
+      lStarsMat.opacity = 0;
+
+      camera.position.set(16, 13, 24);
+      controls.target.set(0, 11, 0);
+      controls.update();
+
+      document.getElementById('deploy-modal').classList.add('hidden');
+      document.getElementById('deploy-modal').classList.remove('flex');
+      document.getElementById('countdown-banner').classList.add('hidden');
+      updateLaunchUI();
+    }
+
+    function updateLaunchUI() {
+      const phaseIdx = { pad: 0, countdown: 0, ascent: 1, stage2: 2, fairing_done: 3, deploying: 4, complete: 4 }[L.phase] || 0;
+      for (let i = 0; i < 5; i++) {
+        const el = document.getElementById(`pill-${i}`);
+        if (i < phaseIdx) el.className = 'py-1 rounded-lg bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 font-bold';
+        else if (i === phaseIdx) el.className = 'py-1 rounded-lg bg-sky-500/25 border border-sky-400/70 text-sky-200 font-bold';
+        else el.className = 'py-1 rounded-lg bg-slate-900/60 border border-slate-800 text-slate-400';
+      }
+
+      const btn = document.getElementById('btn-launch-action');
+      const hdr = document.getElementById('hdr-phase');
+      if (L.phase === 'pad') {
+        btn.textContent = '🚀 INITIATE LAUNCH';
+        btn.disabled = false;
+        hdr.textContent = 'PAD: READY FOR LAUNCH';
+      } else if (L.phase === 'countdown') {
+        btn.textContent = 'IGNITION SEQUENCE ACTIVE...';
+        btn.disabled = true;
+        hdr.textContent = 'COUNTDOWN IN PROGRESS';
+      } else if (L.phase === 'ascent') {
+        const readySep = L.altKm >= 48 || L.fuel1 <= 12;
+        btn.textContent = readySep ? '🔥 SEPARATE STAGE 1 (+500 XP)' : 'ASCENDING TO MECO...';
+        btn.disabled = !readySep;
+        hdr.textContent = readySep ? 'MECO READY — SEPARATE STAGE 1' : 'STAGE 1 ASCENT';
+      } else if (L.phase === 'stage2') {
+        const readyFair = L.altKm >= 105;
+        btn.textContent = readyFair ? '⚡ JETTISON FAIRING (+400 XP)' : 'STAGE 2 VACUUM BURN...';
+        btn.disabled = !readyFair;
+        hdr.textContent = readyFair ? 'SPACE REACHED — JETTISON FAIRING' : 'STAGE 2 ORBITAL BURN';
+      } else if (L.phase === 'fairing_done') {
+        const readyDep = L.altKm >= 175;
+        btn.textContent = readyDep ? '🛰️ DEPLOY SATELLITE (+1000 XP)' : 'CIRCULARIZING ORBIT...';
+        btn.disabled = !readyDep;
+        hdr.textContent = readyDep ? 'SECO — READY TO DEPLOY SATELLITE' : 'FINAL ORBIT INSERTION';
+      } else if (L.phase === 'deploying') {
+        btn.textContent = 'UNFOLDING SOLAR ARRAYS...';
+        btn.disabled = true;
+        hdr.textContent = 'SATELLITE DEPLOYMENT SEQUENCE';
+      } else {
+        btn.textContent = '🌌 ENTER SOLAR SYSTEM';
+        btn.disabled = false;
+        hdr.textContent = 'ORBITAL DEPLOYMENT COMPLETE';
+      }
+    }
+
+    function handleLaunchAction() {
+      sfx.unlock();
+      sfx.click();
+      if (L.phase === 'pad') {
+        L.phase = 'countdown';
+        L.countdown = 5.0;
+        document.getElementById('countdown-banner').classList.remove('hidden');
+        updateLaunchUI();
+      } else if (L.phase === 'ascent' && (L.altKm >= 48 || L.fuel1 <= 12)) {
+        L.phase = 'stage2';
+        L.s1Detached = true;
+        L.s1Vel.set(-1.8, -6.5, -1.2);
+        s1Flame.visible = false;
+        s2Flame.visible = true;
+        L.shake = 0.8;
+        sfx.stageSep();
+        triggerFlash('rgba(255,200,120,0.85)', 240);
+        addXP(500, 'MECO & STAGE 1 SEPARATION');
+        updateLaunchUI();
+      } else if (L.phase === 'stage2' && L.altKm >= 105) {
+        L.phase = 'fairing_done';
+        L.fairDetached = true;
+        L.fairLVel.set(-4.2, -1.5, 0.8);
+        L.fairRVel.set(4.2, -1.5, -0.8);
+        sfx.fairingPop();
+        triggerFlash('rgba(180,235,255,0.65)', 180);
+        addXP(400, 'PAYLOAD FAIRING JETTISON');
+        updateLaunchUI();
+      } else if (L.phase === 'fairing_done' && L.altKm >= 175) {
+        L.phase = 'deploying';
+        L.deployT = 0;
+        s2Flame.visible = false;
+        sfx.servoWhir();
+        toast('SECO — Ejecting ASTRION-2 Satellite...', 'emerald');
+        updateLaunchUI();
+      } else if (L.phase === 'complete') {
+        enterSolarSystem();
+      }
+    }
+
+    document.getElementById('btn-launch-action').onclick = handleLaunchAction;
+    document.getElementById('btn-autopilot').onclick = () => {
+      sfx.click();
+      L.autoPilot = !L.autoPilot;
+      const st = document.getElementById('ap-state');
+      st.textContent = L.autoPilot ? 'ON' : 'OFF';
+      st.className = L.autoPilot ? 'text-emerald-300 font-bold' : 'text-slate-400 font-bold';
+      toast(`Auto-Pilot ${L.autoPilot ? 'ENABLED' : 'DISABLED'}`, 'sky');
+    };
+    document.getElementById('btn-skip-solar').onclick = () => { sfx.click(); enterSolarSystem(); };
+    document.getElementById('btn-enter-solar').onclick = () => { sfx.click(); enterSolarSystem(); };
+
+    function stepLaunch(dt) {
+      let throttle = 0;
+
+      if (L.phase === 'countdown') {
+        L.countdown -= dt;
+        const sec = Math.ceil(L.countdown);
+        if (sec < L.lastBeep && sec >= 0) {
+          L.lastBeep = sec;
+          sfx.countdownBeep(sec === 0);
+          document.getElementById('countdown-txt').textContent = sec > 0 ? `T-${sec}` : 'LIFTOFF!';
+        }
+        // Umbilical arms swing back at T-2
+        if (L.countdown < 2.2) {
+          umbArms.forEach(a => { a.rotation.y = Math.min(1.25, a.rotation.y + dt * 0.9); });
+          throttle = 0.35;
+          L.shake = 0.25;
+        }
+        if (L.countdown <= 0) {
+          L.phase = 'ascent';
+          s1Flame.visible = true;
+          L.shake = 0.95;
+          triggerFlash('rgba(255,190,90,0.85)', 260);
+          setTimeout(() => document.getElementById('countdown-banner').classList.add('hidden'), 900);
+          updateLaunchUI();
+        }
+      } else if (L.phase === 'ascent') {
+        throttle = 1.0;
+        L.fuel1 = Math.max(0, L.fuel1 - dt * 7.5);
+        L.velMs += dt * 195;
+        L.altKm += (L.velMs / 1000) * dt * 2.6;
+        L.downrangeKm += dt * 1.8;
+        L.gForce = 1.3 + (100 - L.fuel1) * 0.028;
+        L.shake = Math.max(0.08, 0.55 * (1 - L.altKm / 70));
+
+        // Move launchpad downward away from rocket
+        padGroup.position.y -= dt * (12 + L.velMs * 0.04);
+        if (padGroup.position.y < -280) padGroup.visible = false;
+
+        // Gravity turn pitch-over
+        rocketRoot.rotation.z = -Math.min(0.65, L.altKm * 0.008);
+
+        // Max-Q aerodynamic vapor cone around 14-28 km
+        const inMaxQ = L.altKm > 12 && L.altKm < 28;
+        maxQCone.material.opacity = inMaxQ ? 0.42 * Math.sin(((L.altKm - 12) / 16) * Math.PI) : 0;
+        if (L.altKm >= 18 && !L.maxQAwarded) {
+          L.maxQAwarded = true;
+          addXP(250, 'MAX-Q AERODYNAMIC PASSAGE');
+        }
+
+        s1Flame.scale.set(0.9 + Math.random() * 0.2, 0.85 + Math.random() * 0.35, 0.9 + Math.random() * 0.2);
+        updateLaunchUI();
+        if (L.autoPilot && (L.altKm >= 55 || L.fuel1 <= 8)) handleLaunchAction();
+      } else if (L.phase === 'stage2' || L.phase === 'fairing_done') {
+        throttle = 0.72;
+        L.fuel2 = Math.max(0, L.fuel2 - dt * 5.2);
+        L.velMs += dt * 260;
+        L.altKm += (L.velMs / 1000) * dt * 2.2;
+        L.downrangeKm += dt * 4.5;
+        L.gForce = 2.1 + (100 - L.fuel2) * 0.015;
+        rocketRoot.rotation.z = -Math.min(1.15, 0.5 + L.altKm * 0.0035);
+        s2Flame.scale.set(0.92 + Math.random() * 0.16, 0.9 + Math.random() * 0.25, 0.92 + Math.random() * 0.16);
+        updateLaunchUI();
+
+        if (L.autoPilot && L.phase === 'stage2' && L.altKm >= 112) handleLaunchAction();
+        if (L.autoPilot && L.phase === 'fairing_done' && L.altKm >= 182) handleLaunchAction();
+      } else if (L.phase === 'deploying') {
+        throttle = 0;
+        L.gForce = 0.0;
+        L.deployT += dt;
+        // Spring-eject satellite forward + unfold wings, dish & boom
+        launchSat.root.position.y = 20.1 + Math.min(4.2, L.deployT * 1.6);
+        const u = Math.min(1, Math.max(0, (L.deployT - 0.6) / 2.2));
+        launchSat.wingL.rotation.z = (Math.PI / 2 - 0.1) * (1 - u);
+        launchSat.wingR.rotation.z = (-Math.PI / 2 + 0.1) * (1 - u);
+        launchSat.dishPivot.rotation.x = 1.1 * (1 - u);
+        launchSat.boom.scale.y = 0.2 + 0.8 * u;
+        launchSat.ledMat.color.setHex(Math.floor(L.deployT * 6) % 2 === 0 ? 0x10b981 : 0x064e3b);
+
+        if (L.deployT >= 3.4) {
+          L.phase = 'complete';
+          sfx.victoryChord();
+          addXP(1000, 'ORBITAL SATELLITE DEPLOYMENT');
+          document.getElementById('modal-xp').textContent = `${totalXP} XP`;
+          document.getElementById('deploy-modal').classList.remove('hidden');
+          document.getElementById('deploy-modal').classList.add('flex');
+          updateLaunchUI();
+        }
+      }
+
+      // Detached Stage 1 tumbling away
+      if (L.s1Detached) {
+        stage1.position.addScaledVector(L.s1Vel, dt);
+        stage1.rotation.z += dt * 0.55;
+        stage1.rotation.x += dt * 0.35;
+      }
+      // Detached Fairing halves spinning away
+      if (L.fairDetached) {
+        fairL.position.addScaledVector(L.fairLVel, dt);
+        fairL.rotation.z += dt * 1.4;
+        fairR.position.addScaledVector(L.fairRVel, dt);
+        fairR.rotation.z -= dt * 1.4;
+      }
+
+      // Dynamic Sky Color Transition (Blue -> Cobalt -> Violet -> Starry Black)
+      const skyT = Math.min(1, L.altKm / 110);
+      const cDay = new THREE.Color(0x38bdf8);
+      const cMid = new THREE.Color(0x1e1b4b);
+      const cSpace = new THREE.Color(0x02050d);
+      const skyCol = skyT < 0.5
+        ? cDay.clone().lerp(cMid, skyT * 2)
+        : cMid.clone().lerp(cSpace, (skyT - 0.5) * 2);
+      launchScene.background.copy(skyCol);
+      lStarsMat.opacity = Math.max(0, (skyT - 0.35) * 1.5);
+
+      // Update Exhaust Particles
+      const arr = exhaustParticles.geometry.attributes.position.array;
+      for (let i = 0; i < pCount; i++) {
+        if (throttle > 0.1 && Math.random() < 0.25) {
+          const emitY = L.s1Detached ? 13.0 : 0.8;
+          arr[i * 3] = (Math.random() - 0.5) * 1.6;
+          arr[i * 3 + 1] = emitY;
+          arr[i * 3 + 2] = (Math.random() - 0.5) * 1.6;
+          pVel[i].set((Math.random() - 0.5) * 6, -18 - Math.random() * 14, (Math.random() - 0.5) * 6);
+        } else {
+          arr[i * 3] += pVel[i].x * dt;
+          arr[i * 3 + 1] += pVel[i].y * dt;
+          arr[i * 3 + 2] += pVel[i].z * dt;
+        }
+      }
+      exhaustParticles.geometry.attributes.position.needsUpdate = true;
+
+      // Camera Follow & Shake
+      const focusY = L.phase === 'deploying' || L.phase === 'complete' ? 22.5 : (L.s1Detached ? 17.5 : 11);
+      controls.target.lerp(new THREE.Vector3(0, focusY, 0), 0.08);
+      if (L.shake > 0.01) {
+        camera.position.x += (Math.random() - 0.5) * L.shake;
+        camera.position.y += (Math.random() - 0.5) * L.shake;
+        L.shake *= 0.92;
+      }
+      controls.update();
+
+      // Update Launch HUD Telemetry
+      document.getElementById('l-alt').textContent = `${L.altKm.toFixed(1)} km`;
+      document.getElementById('l-vel').textContent = `${Math.round(L.velMs)} m/s`;
+      document.getElementById('l-g').textContent = `${L.gForce.toFixed(1)} G`;
+      document.getElementById('l-dr').textContent = `${L.downrangeKm.toFixed(1)} km`;
+      document.getElementById('l-f1-txt').textContent = `${Math.round(L.fuel1)}%`;
+      document.getElementById('l-f1-bar').style.width = `${L.fuel1}%`;
+      document.getElementById('l-f2-txt').textContent = `${Math.round(L.fuel2)}%`;
+      document.getElementById('l-f2-bar').style.width = `${L.fuel2}%`;
+
+      sfx.updateContinuous(dt, throttle, L.altKm, false, false, false);
+    }
+
+    // =========================================================================
+    // 5. SCENE B: FULL 3D SOLAR SYSTEM, ASTRODYNAMICS & COSMIC SANDBOX
+    // =========================================================================
+    const solarScene = new THREE.Scene();
+    solarScene.background = new THREE.Color(0x02050d);
+    solarScene.add(new THREE.AmbientLight(0x334155, 0.78));
+    solarScene.add(new THREE.PointLight(0xfff5e4, 2.8, 0, 0.1));
+
+    const AU_KM = 149597870.7;
+    const MU_SUN = 1.3271244e11;
+    const C_KMS = 299792.458;
+    const auToScene = au => (au <= 0 ? 0 : 14 + Math.pow(au, 0.56) * 28);
+    const sceneToAU = d => Math.pow(Math.max(0, (d - 14) / 28), 1 / 0.56);
+
+    const BODIES = [
+      { id: 'sun', name: 'Sun', r: 9.2, a: 0, e: 0, inc: 0, per: 1, col: '#ffaa22', spec: [['H',73,'#f43f5e'],['He',25,'#fbbf24'],['O',1,'#38bdf8']] },
+      { id: 'mercury', name: 'Mercury', r: 1.0, a: 0.387, e: 0.205, inc: 7, per: 88, col: '#9ca3af', spec: [['O2',42,'#38bdf8'],['Na',29,'#fbbf24'],['H2',22,'#f43f5e']] },
+      { id: 'venus', name: 'Venus', r: 1.7, a: 0.723, e: 0.007, inc: 3.4, per: 225, col: '#e6be8a', spec: [['CO2',96,'#fb923c'],['N2',4,'#38bdf8']] },
+      { id: 'earth', name: 'Earth', r: 1.95, a: 1.0, e: 0.017, inc: 0, per: 365.25, col: '#3b82f6', clouds: true, moon: true, spec: [['N2',78,'#38bdf8'],['O2',21,'#34d399'],['Ar',1,'#a855f7']] },
+      { id: 'mars', name: 'Mars', r: 1.4, a: 1.524, e: 0.093, inc: 1.85, per: 687, col: '#d96b43', spec: [['CO2',95,'#fb923c'],['N2',3,'#38bdf8'],['Ar',2,'#a855f7']] },
+      { id: 'ceres', name: 'Ceres', r: 0.6, a: 2.77, e: 0.076, inc: 10.6, per: 1682, col: '#94a3b8', spec: [['H2O',45,'#38bdf8'],['Clay',35,'#94a3b8'],['Salt',20,'#f8fafc']] },
+      { id: 'jupiter', name: 'Jupiter', r: 4.6, a: 5.204, e: 0.049, inc: 1.3, per: 4333, col: '#d8a675', spec: [['H2',90,'#f43f5e'],['He',10,'#fbbf24']] },
+      { id: 'saturn', name: 'Saturn', r: 3.8, a: 9.58, e: 0.056, inc: 2.5, per: 10759, col: '#e5cc99', rings: [5.0, 9.2], titan: true, spec: [['H2',96,'#f43f5e'],['He',3,'#fbbf24'],['Ice',99,'#bae6fd']] },
+      { id: 'uranus', name: 'Uranus', r: 2.5, a: 19.2, e: 0.046, inc: 0.8, per: 30688, col: '#7dd3fc', rings: [3.3, 4.4], spec: [['H2',83,'#f43f5e'],['He',15,'#fbbf24'],['CH4',2,'#38bdf8']] },
+      { id: 'neptune', name: 'Neptune', r: 2.4, a: 30.05, e: 0.011, inc: 1.8, per: 60182, col: '#3b82f6', spec: [['H2',80,'#f43f5e'],['He',19,'#fbbf24'],['CH4',2,'#2563eb']] },
+      { id: 'pluto', name: 'Pluto', r: 0.7, a: 39.48, e: 0.249, inc: 17.2, per: 90560, col: '#d6c3b1', spec: [['N2',99,'#38bdf8'],['CH4',1,'#a855f7']] },
+      { id: 'halley', name: "Halley's Comet", r: 0.5, a: 17.83, e: 0.967, inc: 162.3, per: 27510, col: '#bae6fd', tail: true, spec: [['H2O',80,'#38bdf8'],['CO',10,'#fb923c'],['Dust',10,'#94a3b8']] }
+    ];
+
+    const PROBES = [
+      { id: 'oumuamua', name: "1I/'Oumuamua", kind: 'interstellar', q: 0.55, inc: 28, spd: 0.022, col: '#c2410c', spec: [['Tholins',55,'#ea580c'],['Silicate',45,'#94a3b8']] },
+      { id: 'borisov', name: '2I/Borisov', kind: 'interstellar', q: 1.4, inc: -38, spd: 0.028, col: '#67e8f9', tail: true, spec: [['CO',58,'#fb923c'],['H2O',42,'#38bdf8']] },
+      { id: 'atlas3i', name: '3I/ATLAS', kind: 'interstellar', q: 1.15, inc: 18, spd: 0.036, col: '#a5f3fc', tail: true, spec: [['H2O',44,'#38bdf8'],['CO',36,'#fb923c'],['CH4',20,'#34d399']] },
+      { id: 'voyager1', name: 'Voyager 1', kind: 'probe', au: 44, ang: 38, col: '#34d399', spec: [['H-ISM',90,'#f43f5e'],['He',10,'#fbbf24']] },
+      { id: 'jwst', name: 'JWST (L2)', kind: 'probe', attach: 'earth', col: '#facc15', spec: [['Au-Be',65,'#facc15'],['Kapton',35,'#e2e8f0']] },
+      { id: 'parker', name: 'Parker Probe', kind: 'probe', a: 0.22, e: 0.82, per: 88, col: '#fb923c', spec: [['C-Shield',85,'#94a3b8'],['Plasma',15,'#fb923c']] }
+    ];
+
+    // Procedural Planet Texture
+    function makeTex(b) {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 128;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = b.col;
+      ctx.fillRect(0, 0, 256, 128);
+      if (b.id === 'earth') {
+        ctx.fillStyle = '#0f3b7a'; ctx.fillRect(0, 0, 256, 128);
+        for (let i = 0; i < 28; i++) {
+          ctx.fillStyle = '#2e7d32';
+          ctx.beginPath(); ctx.ellipse(Math.random()*256, 20+Math.random()*88, 10+Math.random()*22, 6+Math.random()*14, Math.random(), 0, Math.PI*2); ctx.fill();
+        }
+      } else if (b.id === 'jupiter' || b.id === 'saturn') {
+        for (let y = 0; y < 128; y += 6) {
+          ctx.fillStyle = y % 12 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(90,45,20,0.18)';
+          ctx.fillRect(0, y, 256, 5);
+        }
+      } else {
+        for (let i = 0; i < 70; i++) {
+          ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.15)';
+          ctx.beginPath(); ctx.arc(Math.random()*256, Math.random()*128, 2+Math.random()*8, 0, Math.PI*2); ctx.fill();
+        }
+      }
+      return new THREE.CanvasTexture(c);
+    }
+
+    // Milky Way Starfield
+    {
+      const cnt = 3200, pos = new Float32Array(cnt * 3);
+      for (let i = 0; i < cnt; i++) {
+        const r = 1600 + Math.random() * 2400;
+        const th = Math.random() * Math.PI * 2;
+        const ph = i < cnt * 0.4 ? Math.PI / 2 + (Math.random() - 0.5) * 0.3 : Math.acos(2 * Math.random() - 1);
+        pos[i*3] = r * Math.sin(ph) * Math.cos(th);
+        pos[i*3+1] = r * Math.cos(ph);
+        pos[i*3+2] = r * Math.sin(ph) * Math.sin(th);
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      solarScene.add(new THREE.Points(g, new THREE.PointsMaterial({ color: 0xe2e8f0, size: 2.4, sizeAttenuation: false })));
+    }
+
+    // Asteroid & Kuiper Belts (InstancedMesh)
+    function makeBelt(count, auMin, auMax, colHex, spreadY) {
+      const mesh = new THREE.InstancedMesh(
+        new THREE.DodecahedronGeometry(0.28, 0),
+        new THREE.MeshStandardMaterial({ color: colHex, roughness: 0.9 }),
+        count
+      );
+      const d = new THREE.Object3D();
+      for (let i = 0; i < count; i++) {
+        const r = auToScene(auMin + Math.random() * (auMax - auMin));
+        const a = Math.random() * Math.PI * 2;
+        d.position.set(Math.cos(a) * r, (Math.random() - 0.5) * spreadY, Math.sin(a) * r);
+        d.scale.setScalar(0.5 + Math.random() * 1.1);
+        d.updateMatrix();
+        mesh.setMatrixAt(i, d.matrix);
+      }
+      solarScene.add(mesh);
+    }
+    makeBelt(750, 2.1, 3.3, 0x94a3b8, 2.4);
+    makeBelt(600, 31, 46, 0x7dd3fc, 12);
+
+    // Build Bodies, Orbits, Labels, Lagrange Points
+    const bodyMap = {};
+    const orbitGroup = new THREE.Group(); solarScene.add(orbitGroup);
+    const lptGroup = new THREE.Group(); solarScene.add(lptGroup);
+    const labelsLayer = document.getElementById('labels-layer');
+
+    function makeLabel(id, text, cls = '') {
+      const el = document.createElement('div');
+      el.className = `lbl ${cls}`;
+      el.textContent = text;
+      el.onclick = () => selectBody(id);
+      labelsLayer.appendChild(el);
+      return el;
+    }
+
+    BODIES.forEach((b, idx) => {
+      const g = new THREE.Group();
+      solarScene.add(g);
+      const mesh = new THREE.Mesh(
+        new THREE.SphereGeometry(b.r, 28, 20),
+        b.id === 'sun'
+          ? new THREE.MeshBasicMaterial({ map: makeTex(b) })
+          : new THREE.MeshStandardMaterial({ map: makeTex(b), roughness: 0.8 })
+      );
+      g.add(mesh);
+
+      if (b.id === 'sun') g.add(createGlowSprite('#ffaa22', 30));
+      if (b.rings) {
+        const rm = new THREE.Mesh(
+          new THREE.RingGeometry(b.rings[0], b.rings[1], 48),
+          new THREE.MeshBasicMaterial({ color: b.col, side: THREE.DoubleSide, transparent: true, opacity: 0.55 })
+        );
+        rm.rotation.x = Math.PI / 2.2;
+        g.add(rm);
+      }
+      let moon = null;
+      if (b.moon || b.titan) {
+        moon = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 10), new THREE.MeshStandardMaterial({ color: b.titan ? 0xf59e0b : 0xcbd5e1 }));
+        g.add(moon);
+      }
+      let tail = null;
+      if (b.tail) {
+        tail = new THREE.Mesh(
+          new THREE.ConeGeometry(1.1, 14, 10, 1, true),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
+        );
+        tail.geometry.translate(0, 7, 0); tail.geometry.rotateX(Math.PI / 2);
+        g.add(tail);
+      }
+      if (b.a > 0) {
+        const pts = [];
+        const incR = THREE.MathUtils.degToRad(b.inc);
+        for (let i = 0; i <= 96; i++) {
+          const nu = (i / 96) * Math.PI * 2;
+          const r = auToScene((b.a * (1 - b.e * b.e)) / (1 + b.e * Math.cos(nu)));
+          pts.push(new THREE.Vector3(r * Math.cos(nu), r * Math.sin(nu) * Math.sin(incR), r * Math.sin(nu) * Math.cos(incR)));
+        }
+        orbitGroup.add(new THREE.Line(
+          new THREE.BufferGeometry().setFromPoints(pts),
+          new THREE.LineBasicMaterial({ color: b.tail ? 0x38bdf8 : 0x334155, transparent: true, opacity: 0.5 })
+        ));
+      }
+
+      bodyMap[b.id] = { data: b, group: g, mesh, moon, tail, M: idx * 1.1, pos: new THREE.Vector3(), lbl: makeLabel(b.id, b.name) };
+    });
+
+    // Earth L1-L5 Markers
+    const lMarkers = ['L1','L2','L3','L4','L5'].map(n => {
+      const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.4, 0), new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true }));
+      lptGroup.add(m);
+      return { m, lbl: makeLabel('earth', `Earth ${n}`) };
+    });
+
+    // Interstellar Visitors & Deep-Space Probes
+    PROBES.forEach((p, idx) => {
+      const g = new THREE.Group();
+      solarScene.add(g);
+      g.add(new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), new THREE.MeshBasicMaterial({ color: p.col })));
+      g.add(createGlowSprite(p.col, 2.5));
+      let tail = null;
+      if (p.tail) {
+        tail = new THREE.Mesh(
+          new THREE.ConeGeometry(1.1, 14, 10, 1, true),
+          new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.35, side: THREE.DoubleSide, blending: THREE.AdditiveBlending })
+        );
+        tail.geometry.translate(0, 7, 0); tail.geometry.rotateX(Math.PI / 2);
+        g.add(tail);
+      }
+      bodyMap[p.id] = {
+        data: { ...p, r: 0.8 }, group: g, tail, t: (idx - 1) * 0.3, pos: new THREE.Vector3(),
+        lbl: makeLabel(p.id, p.name, p.kind === 'interstellar' ? 'interstellar' : 'craft')
+      };
+    });
+
+    // Deployed ASTRION-2 Satellite in Solar System
+    const solarSat = buildAstrionSatellite(0.95);
+    solarScene.add(solarSat.root);
+    const satLbl = makeLabel('satellite', 'ASTRION-2 SAT', 'craft');
+
+    const sat = {
+      mode: 'orbit', // 'orbit' | 'free' | 'hohmann'
+      host: 'earth',
+      ang: 0,
+      rOrbit: 3.4,
+      pos: new THREE.Vector3(auToScene(1), 0, 3.4),
+      vel: new THREE.Vector3(0, 0, 0.3),
+      dryKg: 1200,
+      fuelKg: 2400,
+      hohmann: null
+    };
+
+    // Cosmic Event Spawner
+    const cosmicEvents = [];
+    function spawnEvent(type) {
+      sfx.cosmicSFX(type);
+      const id = `${type}_${Date.now()}`;
+      const g = new THREE.Group();
+      solarScene.add(g);
+      if (type === 'blackhole') {
+        g.add(new THREE.Mesh(new THREE.SphereGeometry(2.5, 24, 20), new THREE.MeshBasicMaterial({ color: 0x000000 })));
+        const disk = new THREE.Mesh(new THREE.RingGeometry(3.1, 10.5, 48), new THREE.MeshBasicMaterial({ color: 0xf97316, side: THREE.DoubleSide, transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending }));
+        disk.rotation.x = Math.PI / 2.4; g.add(disk);
+        g.add(createGlowSprite('#a855f7', 16));
+        g.position.set(60, 12, -50);
+        const ev = { id, type, g, disk, pos: g.position, vel: new THREE.Vector3(-0.08, -0.01, 0.07), lbl: makeLabel(id, 'ROGUE BLACK HOLE', 'cosmic'), data: { name: 'Black Hole', r: 4, spec: [['X-Ray',95,'#a855f7'],['Gamma',70,'#ec4899']] } };
+        cosmicEvents.push(ev); bodyMap[id] = ev;
+        toast('WARNING: Rogue Black Hole entered Solar System!', 'rose');
+      } else if (type === 'pulsar') {
+        g.add(createGlowSprite('#38bdf8', 9));
+        const sp = new THREE.Group();
+        const bm = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, side: THREE.DoubleSide });
+        const b1 = new THREE.Mesh(new THREE.ConeGeometry(2, 48, 12, 1, true), bm); b1.position.y = 24;
+        const b2 = new THREE.Mesh(new THREE.ConeGeometry(2, 48, 12, 1, true), bm); b2.position.y = -24; b2.rotation.x = Math.PI;
+        sp.add(b1, b2); sp.rotation.z = 0.65; g.add(sp);
+        g.position.set(-68, 15, 42);
+        const ev = { id, type, g, sp, pos: g.position, vel: new THREE.Vector3(0.09, -0.02, -0.06), lbl: makeLabel(id, 'PULSAR', 'cosmic'), data: { name: 'Pulsar', r: 2, spec: [['Radio',95,'#38bdf8'],['X-Ray',80,'#a855f7']] } };
+        cosmicEvents.push(ev); bodyMap[id] = ev;
+        toast('ALERT: Wandering Pulsar sweeping relativistic jets!', 'sky');
+      } else if (type === 'rogueplanet') {
+        g.add(new THREE.Mesh(new THREE.SphereGeometry(2.9, 24, 18), new THREE.MeshStandardMaterial({ color: 0x4f46e5, roughness: 0.6 })));
+        g.position.set(-85, -8, -65);
+        const ev = { id, type, g, pos: g.position, vel: new THREE.Vector3(0.14, 0.02, 0.12), lbl: makeLabel(id, 'ROGUE PLANET', 'cosmic'), data: { name: 'Rogue Planet', r: 3, spec: [['H2',84,'#f43f5e'],['CH4',16,'#6366f1']] } };
+        cosmicEvents.push(ev); bodyMap[id] = ev;
+        toast('Rogue Exoplanet flyby detected!', 'sky');
+      } else if (type === 'cme') {
+        const sh = new THREE.Mesh(new THREE.SphereGeometry(11, 24, 18), new THREE.MeshBasicMaterial({ color: 0xf97316, transparent: true, opacity: 0.45, wireframe: true, blending: THREE.AdditiveBlending }));
+        g.add(sh);
+        cosmicEvents.push({ id, type, g, sh, rad: 11, pos: g.position });
+        toast('X45 SOLAR FLARE / CME shockwave launched!', 'amber');
+      } else if (type === 'swarm') {
+        for (let i = 0; i < 60; i++) {
+          const m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+          m.position.set((Math.random()-0.5)*16, (Math.random()-0.5)*7, (Math.random()-0.5)*16);
+          g.add(m);
+        }
+        g.position.set(75, 10, 55);
+        cosmicEvents.push({ id, type, g, pos: g.position, vel: new THREE.Vector3(-0.22, -0.03, -0.18), lbl: makeLabel(id, 'METEOR SWARM', 'cosmic') });
+        toast('High-velocity Meteor Swarm entering ecliptic!', 'amber');
+      } else if (type === 'grb') {
+        triggerFlash('radial-gradient(circle at 70% 25%, rgba(255,255,255,0.95), rgba(168,85,247,0.55) 45%, transparent 80%)', 650);
+        cosmicEvents.push({ id, type, ttl: 4.0, pos: new THREE.Vector3() });
+        toast('EXTREME ALERT: Gamma-Ray Burst (GRB) detected!', 'rose');
+      }
+    }
+
+    // =========================================================================
+    // 6. SOLAR SYSTEM UI, SENSORS, SPECTROMETER & OSCILLOSCOPE
+    // =========================================================================
+    let selectedId = 'earth';
+    let camMode = 'free';
+    let sensorMode = 'optical';
+    let payloadZoom = 1.0;
+    let simPaused = false;
+    let timeWarp = 86400; // 1 day/sec
+    let showLabels = true;
+    const activeThr = new Set();
+
+    function drawSpectro(data) {
+      const c = document.getElementById('spec-canvas');
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      const list = (data && data.spec) || [['N2',78,'#38bdf8'],['O2',21,'#34d399']];
+      document.getElementById('spec-tgt').textContent = (data?.name || 'TARGET').toUpperCase();
+      const bw = Math.floor((c.width - 16) / list.length);
+      list.forEach(([lbl, val, col], i) => {
+        const h = Math.max(8, (val / 100) * 60);
+        const x = 8 + i * bw;
+        const y = 70 - h;
+        ctx.fillStyle = col;
+        ctx.fillRect(x + 4, y, bw - 8, h);
+        ctx.fillStyle = '#cbd5e1';
+        ctx.font = '9px JetBrains Mono';
+        ctx.textAlign = 'center';
+        ctx.fillText(lbl, x + bw / 2, 84);
+      });
+    }
+
+    const oscBuf = { m: Array(60).fill(20), r: Array(60).fill(2), v: Array(60).fill(30) };
+    function drawOsc(m, r, v) {
+      oscBuf.m.push(m); oscBuf.m.shift();
+      oscBuf.r.push(r); oscBuf.r.shift();
+      oscBuf.v.push(v); oscBuf.v.shift();
+      const c = document.getElementById('osc-canvas');
+      const ctx = c.getContext('2d');
+      ctx.clearRect(0, 0, c.width, c.height);
+      const line = (arr, col, max, y0, amp) => {
+        ctx.strokeStyle = col; ctx.lineWidth = 1.5; ctx.beginPath();
+        arr.forEach((val, i) => {
+          const x = (i / (arr.length - 1)) * c.width;
+          const y = y0 - Math.min(1, val / max) * amp;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      };
+      line(oscBuf.m, '#38bdf8', 300, 30, 24);
+      line(oscBuf.r, '#fb7185', 40, 60, 24);
+      line(oscBuf.v, '#34d399', 80, 90, 22);
+    }
+
+    function selectBody(id) {
+      if (id === 'satellite') {
+        selectedId = 'satellite';
+        document.getElementById('hdr-phase').textContent = 'FOCUS: ASTRION-2 SAT';
+        return;
+      }
+      if (!bodyMap[id]) return;
+      selectedId = id;
+      const b = bodyMap[id];
+      document.getElementById('hdr-phase').textContent = `FOCUS: ${b.data.name.toUpperCase()}`;
+      document.querySelectorAll('.lbl').forEach(el => el.classList.remove('selected'));
+      if (b.lbl) b.lbl.classList.add('selected');
+      sfx.targetLock();
+      drawSpectro(b.data);
+    }
+
+    // Populate Drawer Lists
+    const pList = document.getElementById('planet-list');
+    const hSel = document.getElementById('hohmann-sel');
+    BODIES.forEach(b => {
+      const btn = document.createElement('button');
+      btn.className = 'btn-hud px-2 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800 hover:border-sky-400 text-left flex items-center gap-1.5 text-[10px] mono';
+      btn.innerHTML = `<span class="w-2 h-2 rounded-full shrink-0" style="background:${b.col}"></span><span class="truncate">${b.name}</span>`;
+      btn.onclick = () => selectBody(b.id);
+      pList.appendChild(btn);
+      if (b.id !== 'sun') {
+        const opt = document.createElement('option');
+        opt.value = b.id; opt.textContent = `${b.name} (${b.a} AU)`;
+        hSel.appendChild(opt);
+      }
+    });
+    hSel.value = 'mars';
+
+    const prList = document.getElementById('probe-list');
+    PROBES.forEach(p => {
+      const btn = document.createElement('button');
+      btn.className = 'btn-hud px-2.5 py-1.5 rounded-lg bg-slate-900/80 border border-slate-800 hover:border-pink-400 flex justify-between text-[10px] mono';
+      btn.innerHTML = `<span class="${p.kind==='interstellar'?'text-pink-300':'text-emerald-300'} font-bold">${p.name}</span><span class="text-slate-400">${p.kind==='interstellar'?'e>1':'PROBE'}</span>`;
+      btn.onclick = () => selectBody(p.id);
+      prList.appendChild(btn);
+    });
+
+    function calcHohmann() {
+      const tgt = bodyMap[hSel.value];
+      if (!tgt) return null;
+      const r1 = Math.max(0.25, sceneToAU(sat.pos.length())) * AU_KM;
+      const r2 = (tgt.data.a || 1.5) * AU_KM;
+      const aT = (r1 + r2) / 2;
+      const dv1 = Math.abs(Math.sqrt(MU_SUN * (2/r1 - 1/aT)) - Math.sqrt(MU_SUN / r1)) * 1000;
+      const dv2 = Math.abs(Math.sqrt(MU_SUN / r2) - Math.sqrt(MU_SUN * (2/r2 - 1/aT))) * 1000;
+      const tof = (Math.PI * Math.sqrt(Math.pow(aT, 3) / MU_SUN)) / 86400;
+      document.getElementById('h-dv').textContent = `${dv1.toFixed(0)} / ${dv2.toFixed(0)} m/s`;
+      document.getElementById('h-tof').textContent = `${tof.toFixed(1)} days`;
+      return { id: hSel.value, dv1, dv2 };
+    }
+    hSel.onchange = calcHohmann;
+
+    // Mode Switching
+    function enterSolarSystem() {
+      appMode = 'solar';
+      document.getElementById('launch-hud').classList.add('hidden');
+      document.getElementById('deploy-modal').classList.add('hidden');
+      document.getElementById('deploy-modal').classList.remove('flex');
+      document.getElementById('solar-hud').classList.remove('hidden');
+      document.getElementById('btn-drawer').classList.remove('hidden');
+      labelsLayer.style.display = showLabels ? 'block' : 'none';
+      selectBody('earth');
+      sat.mode = 'orbit'; sat.host = 'earth';
+      camera.position.set(auToScene(1) + 18, 14, 22);
+      controls.target.copy(bodyMap.earth.pos);
+      controls.update();
+      calcHohmann();
+      toast('Welcome to the ASTRION 2.0 Solar System Sandbox!', 'emerald');
+    }
+
+    function enterLaunchMode() {
+      appMode = 'launch';
+      document.getElementById('solar-hud').classList.add('hidden');
+      document.getElementById('btn-drawer').classList.add('hidden');
+      document.getElementById('side-drawer').classList.remove('open');
+      document.getElementById('reticle').classList.add('hidden');
+      document.getElementById('launch-hud').classList.remove('hidden');
+      labelsLayer.style.display = 'none';
+      camera.fov = 55; camera.updateProjectionMatrix();
+      resetLaunch();
+    }
+
+    // Wire Global & Drawer Controls
+    document.getElementById('btn-mute').onclick = function() {
+      sfx.unlock();
+      sfx.setMute(!sfx.muted);
+      this.textContent = sfx.muted ? '🔇' : '🔊';
+    };
+    document.getElementById('btn-ambient').onclick = function() {
+      sfx.unlock();
+      sfx.setAmbient(!sfx.ambientOn);
+      this.classList.toggle('active', sfx.ambientOn);
+    };
+    document.getElementById('btn-hud-hide').onclick = () => {
+      hudVisible = !hudVisible;
+      document.getElementById('launch-hud').style.opacity = hudVisible ? '1' : '0';
+      document.getElementById('solar-bottom').style.opacity = hudVisible ? '1' : '0';
+      if (!hudVisible) document.getElementById('side-drawer').classList.remove('open');
+    };
+    document.getElementById('btn-drawer').onclick = () => {
+      sfx.click();
+      document.getElementById('side-drawer').classList.toggle('open');
+    };
+    document.getElementById('btn-new-launch').onclick = () => { sfx.click(); enterLaunchMode(); };
+    document.getElementById('btn-toggle-pad').onclick = () => {
+      sfx.click();
+      document.getElementById('thruster-pad').classList.toggle('hidden');
+    };
+
+    document.querySelectorAll('.dtab').forEach(b => {
+      b.onclick = () => {
+        sfx.click();
+        document.querySelectorAll('.dtab').forEach(x => x.className = 'dtab py-2.5 text-slate-400');
+        b.className = 'dtab py-2.5 text-sky-300 border-b-2 border-sky-400 bg-sky-500/10';
+        ['targets','flight','sensors','cosmic','telem'].forEach(t => {
+          document.getElementById(`dtab-${t}`).classList.toggle('hidden', t !== b.dataset.dtab);
+        });
+      };
+    });
+
+    document.getElementById('tog-orbits').onclick = function() { orbitGroup.visible = !orbitGroup.visible; this.classList.toggle('active', orbitGroup.visible); };
+    document.getElementById('tog-labels').onclick = function() { showLabels = !showLabels; labelsLayer.style.display = showLabels ? 'block' : 'none'; this.classList.toggle('active', showLabels); };
+    document.getElementById('tog-lpts').onclick = function() { lptGroup.visible = !lptGroup.visible; this.classList.toggle('active', lptGroup.visible); };
+
+    document.querySelectorAll('.cam-btn').forEach(b => {
+      b.onclick = () => {
+        sfx.click();
+        document.querySelectorAll('.cam-btn').forEach(x => x.classList.remove('active'));
+        b.classList.add('active');
+        camMode = b.dataset.cam;
+        document.getElementById('reticle').classList.toggle('hidden', camMode !== 'payload');
+        camera.fov = camMode === 'payload' ? Math.max(1.2, 55 / payloadZoom) : 55;
+        camera.updateProjectionMatrix();
+      };
+    });
+    document.getElementById('slider-zoom').oninput = e => {
+      payloadZoom = parseFloat(e.target.value);
+      document.getElementById('zoom-txt').textContent = `${payloadZoom.toFixed(1)}x`;
+      if (camMode === 'payload') { camera.fov = Math.max(1.2, 55 / payloadZoom); camera.updateProjectionMatrix(); }
+    };
+
+    document.querySelectorAll('.sen-btn').forEach(b => {
+      b.onclick = () => {
+        sfx.click();
+        document.querySelectorAll('.sen-btn').forEach(x => x.classList.remove('active'));
+        b.classList.add('active');
+        sensorMode = b.dataset.sen;
+        document.getElementById('canvas-wrap').className = `sensor-${sensorMode}`;
+        const fx = document.getElementById('sensor-fx');
+        fx.className = sensorMode === 'radar' ? 'radar-on scan-on' : (sensorMode === 'ir' || sensorMode === 'uv' ? 'scan-on' : '');
+      };
+    });
+
+    document.querySelectorAll('.ev-btn').forEach(b => { b.onclick = () => spawnEvent(b.dataset.ev); });
+    document.getElementById('btn-clear-events').onclick = () => {
+      cosmicEvents.forEach(ev => { if (ev.g) solarScene.remove(ev.g); if (ev.lbl) ev.lbl.remove(); delete bodyMap[ev.id]; });
+      cosmicEvents.length = 0;
+      toast('Cosmic anomalies cleared.', 'sky');
+    };
+
+    document.getElementById('btn-orbit-tgt').onclick = () => {
+      const id = selectedId === 'satellite' ? 'earth' : selectedId;
+      if (!bodyMap[id]) return;
+      sat.mode = 'orbit'; sat.host = id; sat.rOrbit = Math.max(2.6, (bodyMap[id].data.r || 2) * 1.9); sat.hohmann = null;
+      document.getElementById('sat-mode-lbl').textContent = `ORBIT: ${bodyMap[id].data.name.toUpperCase()}`;
+    };
+    document.getElementById('btn-free-fly').onclick = () => {
+      sat.mode = 'free'; sat.hohmann = null;
+      document.getElementById('sat-mode-lbl').textContent = 'FREE HELIO FLIGHT';
+    };
+    document.getElementById('btn-refuel').onclick = () => { sat.fuelKg = 2400; toast('Propellant refueled to 100%!', 'emerald'); };
+    document.getElementById('btn-hohmann').onclick = () => {
+      const h = calcHohmann();
+      if (!h) return;
+      sat.mode = 'hohmann';
+      sat.hohmann = { id: h.id, start: sat.pos.clone(), p: 0 };
+      sat.fuelKg = Math.max(0, sat.fuelKg - 280);
+      sfx.victoryChord();
+      document.getElementById('sat-mode-lbl').textContent = `TRANSFER → ${bodyMap[h.id].data.name.toUpperCase()}`;
+      toast(`Hohmann Transfer Burn to ${bodyMap[h.id].data.name}!`, 'amber');
+    };
+
+    // Thruster Buttons + WASD/QE
+    document.querySelectorAll('.thr-btn').forEach(b => {
+      const d = b.dataset.thr;
+      const on = e => { e.preventDefault(); if (sat.mode === 'orbit') { sat.mode = 'free'; document.getElementById('sat-mode-lbl').textContent = 'FREE FLIGHT'; } activeThr.add(d); };
+      const off = () => activeThr.delete(d);
+      b.addEventListener('pointerdown', on); b.addEventListener('pointerup', off); b.addEventListener('pointerleave', off); b.addEventListener('pointercancel', off);
+    });
+    const kMap = { KeyW: 'pro', KeyS: 'ret', KeyA: 'rin', KeyD: 'rout', KeyQ: 'nrm', KeyE: 'anrm' };
+    window.addEventListener('keydown', e => { if (appMode === 'solar' && kMap[e.code]) { if (sat.mode === 'orbit') sat.mode = 'free'; activeThr.add(kMap[e.code]); } });
+    window.addEventListener('keyup', e => { if (kMap[e.code]) activeThr.delete(kMap[e.code]); });
+
+    document.getElementById('btn-sim-play').onclick = function() {
+      simPaused = !simPaused;
+      this.textContent = simPaused ? 'PLAY' : 'PAUSE';
+      this.classList.toggle('active', !simPaused);
+    };
+    document.getElementById('slider-warp').oninput = e => {
+      timeWarp = Math.pow(10, (parseFloat(e.target.value) / 100) * 6.5);
+      const d = timeWarp / 86400;
+      document.getElementById('warp-txt').textContent = d >= 1 ? `${d.toFixed(0)}d/s` : `${timeWarp.toFixed(0)}x`;
+    };
+
+    // =========================================================================
+    // 7. SOLAR SYSTEM SIMULATION STEP
+    // =========================================================================
+    function stepSolar(dt) {
+      const simDays = simPaused ? 0 : (dt * timeWarp) / 86400;
+
+      // Planets & Moons
+      BODIES.forEach(b => {
+        const o = bodyMap[b.id];
+        o.mesh.rotation.y += 0.35 * dt;
+        if (b.a > 0) {
+          o.M += (Math.PI * 2 / b.per) * simDays;
+          let E = o.M;
+          for (let k = 0; k < 2; k++) E -= (E - b.e * Math.sin(E) - o.M) / (1 - b.e * Math.cos(E));
+          const nu = 2 * Math.atan2(Math.sqrt(1 + b.e) * Math.sin(E / 2), Math.sqrt(1 - b.e) * Math.cos(E / 2));
+          const r = auToScene((b.a * (1 - b.e * b.e)) / (1 + b.e * Math.cos(nu)));
+          const incR = THREE.MathUtils.degToRad(b.inc);
+          o.pos.set(r * Math.cos(nu), r * Math.sin(nu) * Math.sin(incR), r * Math.sin(nu) * Math.cos(incR));
+          o.group.position.copy(o.pos);
+          if (o.tail) o.tail.lookAt(o.pos.clone().add(o.pos.clone().normalize()));
+        }
+        if (o.moon) {
+          const ma = performance.now() * 0.0008;
+          const md = b.r + 2.4;
+          o.moon.position.set(Math.cos(ma) * md, 0, Math.sin(ma) * md);
+        }
+      });
+
+      // Earth Lagrange L1-L5
+      const eP = bodyMap.earth.pos, eD = eP.clone().normalize(), eR = eP.length(), eA = Math.atan2(eP.z, eP.x);
+      lMarkers[0].m.position.copy(eD).multiplyScalar(eR - 4);
+      lMarkers[1].m.position.copy(eD).multiplyScalar(eR + 4);
+      lMarkers[2].m.position.copy(eD).multiplyScalar(-eR);
+      lMarkers[3].m.position.set(Math.cos(eA + Math.PI/3)*eR, 0, Math.sin(eA + Math.PI/3)*eR);
+      lMarkers[4].m.position.set(Math.cos(eA - Math.PI/3)*eR, 0, Math.sin(eA - Math.PI/3)*eR);
+
+      // Interstellar & Probes
+      PROBES.forEach(p => {
+        const o = bodyMap[p.id];
+        if (p.kind === 'interstellar') {
+          o.t += p.spd * simDays * 0.15;
+          if (o.t > 2.2) o.t = -2.2;
+          const q = auToScene(p.q), incR = THREE.MathUtils.degToRad(p.inc);
+          const x = q * (1 - o.t * o.t * 0.75), z = q * 2.1 * o.t;
+          o.pos.set(x, z * Math.sin(incR), z * Math.cos(incR));
+          o.group.position.copy(o.pos);
+          if (o.tail) o.tail.lookAt(o.pos.clone().add(o.pos.clone().normalize()));
+        } else if (p.attach === 'earth') {
+          o.pos.copy(eD).multiplyScalar(eR + 3.6);
+          o.group.position.copy(o.pos);
+        } else if (p.au) {
+          const r = auToScene(p.au), a = THREE.MathUtils.degToRad(p.ang);
+          o.pos.set(r * Math.cos(a), 14, r * Math.sin(a));
+          o.group.position.copy(o.pos);
+        } else if (p.a) {
+          o.t += (Math.PI * 2 / p.per) * simDays;
+          const r = auToScene((p.a * (1 - p.e * p.e)) / (1 + p.e * Math.cos(o.t)));
+          o.pos.set(r * Math.cos(o.t), 0, r * Math.sin(o.t));
+          o.group.position.copy(o.pos);
+        }
+      });
+
+      // Cosmic Events
+      let exGrav = new THREE.Vector3(), exRad = 0, exMag = 0;
+      for (let i = cosmicEvents.length - 1; i >= 0; i--) {
+        const ev = cosmicEvents[i];
+        if (ev.type === 'blackhole') {
+          ev.g.position.addScaledVector(ev.vel, dt * 10);
+          ev.disk.rotation.z += dt * 2.2;
+          const d = Math.max(4, ev.g.position.distanceTo(sat.pos));
+          exGrav.add(ev.g.position.clone().sub(sat.pos).normalize().multiplyScalar(160 / (d * d)));
+          exRad += 300 / (d * d);
+        } else if (ev.type === 'pulsar') {
+          ev.g.position.addScaledVector(ev.vel, dt * 10);
+          ev.sp.rotation.y += dt * 14;
+          exMag += 220; exRad += 10;
+        } else if (ev.type === 'rogueplanet' || ev.type === 'swarm') {
+          ev.g.position.addScaledVector(ev.vel, dt * 10);
+        } else if (ev.type === 'cme') {
+          ev.rad += dt * 36;
+          ev.sh.scale.setScalar(ev.rad / 11);
+          ev.sh.material.opacity = Math.max(0, 0.45 * (1 - ev.rad / 220));
+          if (Math.abs(sat.pos.length() - ev.rad) < 15) { exRad += 25; exMag += 200; }
+          if (ev.rad >= 220) { solarScene.remove(ev.g); cosmicEvents.splice(i, 1); }
+        } else if (ev.type === 'grb') {
+          ev.ttl -= dt; exRad += 35;
+          if (ev.ttl <= 0) cosmicEvents.splice(i, 1);
+        }
+      }
+
+      // Satellite Physics
+      let ionOn = false;
+      if (sat.mode === 'orbit' && bodyMap[sat.host]) {
+        const h = bodyMap[sat.host];
+        sat.ang += dt * 1.1;
+        sat.pos.set(h.pos.x + Math.cos(sat.ang) * sat.rOrbit, h.pos.y + Math.sin(sat.ang * 0.5) * 0.6, h.pos.z + Math.sin(sat.ang) * sat.rOrbit);
+      } else if (sat.mode === 'hohmann' && sat.hohmann) {
+        const h = sat.hohmann, tgt = bodyMap[h.id];
+        h.p += dt / 5.0;
+        ionOn = h.p < 0.25 || h.p > 0.78;
+        const t = Math.min(1, h.p);
+        const mid = h.start.clone().add(tgt.pos).multiplyScalar(0.5); mid.y += 12;
+        sat.pos.copy(h.start.clone().lerp(mid, t).lerp(mid.clone().lerp(tgt.pos, t), t));
+        if (h.p >= 1) {
+          sat.mode = 'orbit'; sat.host = h.id; sat.rOrbit = Math.max(2.8, (tgt.data.r || 2) * 1.9); sat.hohmann = null;
+          document.getElementById('sat-mode-lbl').textContent = `ORBIT: ${tgt.data.name.toUpperCase()}`;
+          toast(`Arrived in orbit around ${tgt.data.name}!`, 'emerald');
+        }
+      } else {
+        const rLen = Math.max(12, sat.pos.length());
+        sat.vel.addScaledVector(sat.pos.clone().normalize().multiplyScalar(-120 / (rLen * rLen)).add(exGrav), dt);
+        if (activeThr.size > 0 && sat.fuelKg > 0) {
+          ionOn = true;
+          const fwd = sat.vel.lengthSq() > 1e-5 ? sat.vel.clone().normalize() : new THREE.Vector3(0,0,1);
+          const rad = sat.pos.clone().normalize();
+          const nrm = new THREE.Vector3().crossVectors(rad, fwd).normalize();
+          const a = 4.2 * dt;
+          if (activeThr.has('pro')) sat.vel.addScaledVector(fwd, a);
+          if (activeThr.has('ret')) sat.vel.addScaledVector(fwd, -a);
+          if (activeThr.has('rin')) sat.vel.addScaledVector(rad, -a);
+          if (activeThr.has('rout')) sat.vel.addScaledVector(rad, a);
+          if (activeThr.has('nrm')) sat.vel.addScaledVector(nrm, a);
+          if (activeThr.has('anrm')) sat.vel.addScaledVector(nrm, -a);
+          sat.fuelKg = Math.max(0, sat.fuelKg - dt * 16);
+        }
+        sat.pos.addScaledVector(sat.vel, dt * 8);
+      }
+
+      solarSat.root.position.copy(sat.pos);
+      solarSat.plume.visible = ionOn;
+      solarSat.root.lookAt(0, 0, 0);
+
+      // Astrodynamics Telemetry
+      const au = Math.max(0.05, sceneToAU(sat.pos.length()));
+      const rKm = au * AU_KM;
+      const vOrb = Math.sqrt(MU_SUN / rKm) + (sat.mode === 'free' ? sat.vel.length() * 5 : 0);
+      const vEsc = Math.sqrt(2 * MU_SUN / rKm);
+      const dv = 380 * 9.80665 * Math.log((sat.dryKg + sat.fuelKg) / sat.dryKg);
+      const beta = Math.min(0.99, vOrb / C_KMS);
+      const gamma = 1 / Math.sqrt(1 - beta * beta);
+      const lt = (sat.pos.distanceTo(bodyMap.earth.pos) * 48000) / C_KMS;
+      const pwr = Math.min(18, 4.85 / (au * au));
+
+      document.getElementById('t-au').textContent = `${au.toFixed(3)} AU`;
+      document.getElementById('t-vel').textContent = `${vOrb.toFixed(2)} km/s`;
+      document.getElementById('t-vesc').textContent = `${vEsc.toFixed(2)} km/s`;
+      document.getElementById('t-ecc').textContent = (sat.mode === 'free' ? 0.142 : 0.017).toFixed(3);
+      document.getElementById('t-dv').textContent = `${dv.toFixed(0)} m/s`;
+      document.getElementById('t-gam').textContent = gamma.toFixed(9);
+      document.getElementById('t-lt').textContent = lt > 60 ? `${(lt/60).toFixed(2)} min` : `${lt.toFixed(2)} s`;
+      document.getElementById('t-pwr').textContent = `${pwr.toFixed(2)} kW`;
+      document.getElementById('pad-fuel').textContent = `${Math.round((sat.fuelKg / 2400) * 100)}%`;
+
+      drawOsc(28 / au + exMag, 0.4 + exRad, vOrb);
+
+      // Camera Modes
+      const tgtObj = bodyMap[selectedId] || bodyMap.earth;
+      if (camMode === 'free') {
+        const fp = selectedId === 'satellite' ? sat.pos : tgtObj.pos;
+        controls.target.lerp(fp, 0.1);
+        controls.update();
+      } else if (camMode === 'chase') {
+        camera.position.lerp(sat.pos.clone().add(new THREE.Vector3(5.5, 3.2, 6.5)), 0.12);
+        camera.lookAt(sat.pos);
+      } else if (camMode === 'payload') {
+        camera.position.copy(sat.pos);
+        camera.lookAt(selectedId === 'satellite' ? bodyMap.earth.pos : tgtObj.pos);
+        document.getElementById('reticle-info').textContent = `LOCK: ${tgtObj.data.name.toUpperCase()} | ZOOM: ${payloadZoom.toFixed(1)}x`;
+      } else if (camMode === 'top') {
+        camera.position.lerp(new THREE.Vector3(0, 180, 0.1), 0.1);
+        camera.lookAt(0, 0, 0);
+      }
+
+      // Project Labels
+      if (showLabels) {
+        const proj = (pos, el) => {
+          const p = pos.clone().project(camera);
+          if (p.z > 1) { el.style.display = 'none'; return; }
+          el.style.display = 'block';
+          el.style.left = `${(p.x * 0.5 + 0.5) * window.innerWidth}px`;
+          el.style.top = `${(-p.y * 0.5 + 0.5) * window.innerHeight}px`;
+        };
+        Object.values(bodyMap).forEach(b => { if (b.lbl) proj(b.pos, b.lbl); });
+        proj(sat.pos, satLbl);
+        lMarkers.forEach(m => { if (lptGroup.visible) proj(m.m.position, m.lbl); else m.lbl.style.display = 'none'; });
+      }
+
+      sfx.updateContinuous(dt, 0, 200, ionOn, sensorMode === 'radar', cosmicEvents.some(e => e.type === 'pulsar'));
+    }
+
+    // =========================================================================
+    // 8. MAIN ANIMATION LOOP & RESIZE
+    // =========================================================================
+    let lastT = performance.now();
+    function animate(now) {
+      requestAnimationFrame(animate);
+      const dt = Math.min(0.05, (now - lastT) / 1000);
+      lastT = now;
+
+      if (appMode === 'launch') {
+        stepLaunch(dt);
+        renderer.render(launchScene, camera);
+      } else {
+        stepSolar(dt);
+        renderer.render(solarScene, camera);
+      }
+    }
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Boot into Launchpad Mode
+    labelsLayer.style.display = 'none';
+    resetLaunch();
+    requestAnimationFrame(animate);
+  </script>
+</body>
+</html>
